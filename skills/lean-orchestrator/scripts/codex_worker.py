@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Launch, inspect and cancel one attempt of a Codex worker.
 
-`launch` runs `codex exec` (or `codex exec resume`) in a fresh attempt
+`launch` appends to a first brief the standard rules every attempt needs
+(owned files only, proof-text-only holes, granted checks only, no agents, the
+two-approach stop, the final message), in a read-only variant for the
+read-only sandbox, unless `--no-footer` is given for a brief that already has
+them. It runs `codex exec` (or `codex exec resume`) in a fresh attempt
 directory, in its own process session, with stdout as the JSONL event stream,
 stderr in its own file, and the final message in `result.md`. It records the
 process identity in `process.json`, writes `exit-status` atomically when the
@@ -10,7 +14,8 @@ worker ends, records in `settings.json` the model, effort and usage confirmed
 from the Codex session log (for a resumed session, only the part this attempt
 added), and exits with the worker's own code. With
 `--max-minutes`, it stops the worker and its builds when the limit is reached
-and exits with 124. `--cd` sets
+and exits with 124; with `--provider openmathos` the limit is 45 minutes unless
+`--max-minutes` says otherwise (0: none), since Kimi can loop on a no-op. `--cd` sets
 the worker's working directory, such as its Git worktree; the attempt directory
 can live elsewhere. `--provider openmathos` sends the model calls to Open Math
 OS with the key in `OPENMATHOS_API_KEY`, or else in the macOS Keychain item of
@@ -29,14 +34,17 @@ foreground of a background command so the coordinator is notified when it exits.
 
 `status` reports whether an attempt is finished, running, interrupted (no
 exit status and the recorded process gone) or unverified (it cannot be tied to
-a live process: no process record, or a live process that is not provably the
-recorded one).
+a live process: no process record, a live process that is not provably the
+recorded one, or `ps` failing). A failing `ps` is never read as "no process":
+`launch` then starts nothing, and stops a worker it has started by signalling
+its whole process group.
 `cancel` checks the process identity, then stops the worker's process group
 and every descendant, including Lake and Lean builds, before returning; a
 descendant stays tracked until it exits, even when its parent dies first. It
 signals nothing it cannot attribute to the attempt. All three print JSON.
 Exit codes: `launch` returns the worker's own code, 124 at the time limit, 75 at
-a quota floor (Open Math OS, or every Codex account), 2 when a check before the start fails, and 126 or
+a quota floor (Open Math OS, or every Codex account), 2 when a check before the start fails or the
+launch cannot be recorded (the worker is then stopped), and 126 or
 127 when the Codex executable cannot run; `cancel` returns 0
 when nothing of the attempt remains, 2 when processes survive, 3 when it cannot
 verify the attempt. Standard library only.
@@ -67,6 +75,49 @@ PROVIDERS = {
         "model_catalog_url": "https://os.openmathmodel.org/v1/models",
     },
 }
+# The time limit when --max-minutes is not given, per provider (Kimi can loop on a no-op). Kept apart
+# from PROVIDERS, every key of which is passed to Codex.
+DEFAULT_MAX_MINUTES = {"openmathos": 45}
+
+# Appended to every first brief (unless --no-footer): the rules every attempt needs, so that no brief omits them.
+FOOTER = {
+    "edit": """
+---
+Standard rules of every attempt (appended by the launcher):
+
+- Edit only the files this brief says you own. Never change a frozen or protected statement, the Lake
+  configuration or anything under `.lake/packages`, and do not commit.
+- Fill a registered hole with proof text only: no command (`local instance`, `notation`, `attribute`, `open` or
+  `set_option` without `in`, `#exit`), and no comment, string or `«…»` name left open. Helpers go in an owned
+  helper module, with `local` instances and notations. No `sorry` outside the registered holes, no `axiom`, no
+  `native_decide`.
+- Put your helper lemmas in a namespace named after your node, or make them `private`, so that no name clashes
+  with another worker's. Leave no `#print`, `#eval`, `#check` or `#exit` in library files: probes go in scratch
+  files.
+- Run only the checks this brief grants, one at a time; a build waiting on a compile gate is normal. Return any
+  further check you need instead of running it.
+- Do not spawn agents or launch another model process, and do not wait for a human reply.
+- An approach counts only once it has been tried in Lean and has failed to compile or to close the goal; a
+  plan, or a judgement that the task is hard, is not one. Do not stop before the owned module builds or two such
+  approaches have failed. After two materially different unsuccessful approaches to the same obligation, stop
+  and return a diagnosis (mathematical obstruction, unsuitable interface, or elaboration problem) with the
+  target, the approaches tried, reusable progress and the compiler evidence.
+- Final message: changed files, progress, failed approaches, remaining obstacles, and the checks actually run
+  with their results, pointing to long outputs by path. Comment on the model or effort only if they visibly
+  hindered the task.
+""",
+    "read-only": """
+---
+Standard rules of every read-only attempt (appended by the launcher):
+
+- Change no file. Elaborate statements or query axioms only through the temporary probes this brief allows.
+- Report findings with source and Lean references. Missing or stale evidence makes the review incomplete: say
+  which evidence you need instead of guessing.
+- Do not spawn agents or launch another model process, and do not wait for a human reply.
+- Final message: the verdict and findings, and the checks actually run with their results, pointing to long
+  outputs by path.
+""",
+}
 
 
 def write_atomic(path, text):
@@ -79,9 +130,20 @@ PS_ENV = {**os.environ, "LC_ALL": "C", "TZ": "UTC"}
 LSTART = "%a %b %d %H:%M:%S %Y"
 
 
-def ps(*args):
+class InspectionError(RuntimeError):
+    """`ps` cannot be run or failed: the process state is unknown, never empty."""
+
+
+def ps(*args, whole_table=False):
     # A fixed locale and time zone make start times comparable across runs.
-    return subprocess.run(["ps", *args], capture_output=True, text=True, env=PS_ENV).stdout
+    try:
+        found = subprocess.run(["ps", *args], capture_output=True, text=True, env=PS_ENV)
+    except OSError as error:
+        raise InspectionError(f"ps cannot run: {error}") from error
+    # `ps -p PID` exits with 1 when the process is gone; a listing of all processes never comes back empty.
+    if whole_table and (found.returncode != 0 or not found.stdout.strip()):
+        raise InspectionError(f"ps failed (exit {found.returncode}): {found.stderr.strip()[:120]}")
+    return found.stdout
 
 
 def start_time(pid):
@@ -102,7 +164,7 @@ def command_line(pid):
 def process_table():
     """Live processes: pid -> (ppid, pgid, start time, command name); zombies omitted."""
     table = {}
-    for line in ps("-A", "-o", "pid=,ppid=,pgid=,stat=,lstart=,comm=").splitlines():
+    for line in ps("-A", "-o", "pid=,ppid=,pgid=,stat=,lstart=,comm=", whole_table=True).splitlines():
         parts = line.split(None, 9)
         if len(parts) < 10 or "Z" in parts[3]:
             continue
@@ -178,6 +240,31 @@ def stop_tree(root, pgid, grace, follow_root=True, window=None):
     return live
 
 
+def stop_own(proc, grace):
+    """Stop the launcher's own worker and its builds, even when `ps` fails.
+
+    The process table also finds descendants that left the group. Without it, the whole group is signalled:
+    the child is not yet reaped, so its group id cannot belong to anyone else."""
+    try:
+        stop_tree(proc.pid, proc.pid, grace)
+    except InspectionError:
+        pass
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return  # the group is gone
+        try:
+            proc.wait(timeout=wait)
+        except subprocess.TimeoutExpired:
+            continue
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # builds left in the group once the worker has exited
+        except (ProcessLookupError, PermissionError):
+            pass
+        return
+
+
 def next_attempt(task_dir):
     for _ in range(20):
         numbers = [int(m.group(1)) for p in task_dir.glob("attempt-*")
@@ -236,11 +323,15 @@ def codex_accounts(path, codex, timeout=20):
     if not Path(path).expanduser().is_file():
         return None, None
     script = Path(__file__).resolve().with_name("codex_quota.py")
+    try:  # the accounts are read one after the other: allow each its own timeout
+        count = len(json.loads(Path(path).expanduser().read_text())["accounts"])
+    except (OSError, ValueError, KeyError, TypeError):
+        count = 1
     found = None
     try:
         found = subprocess.run([sys.executable, "-I", str(script), "--choose", "--json", "--codex", codex,
                                 "--accounts", path, "--timeout", str(timeout)],
-                               capture_output=True, text=True, timeout=timeout * 6 + 10)
+                               capture_output=True, text=True, timeout=(timeout * 3 + 5) * max(count, 1) + 10)
         result = json.loads(found.stdout)
         return result["accounts"], result["chosen"]
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:
@@ -266,10 +357,15 @@ def pick_account(args):
         name = holders[0]["name"]
     else:
         name = chosen if args.account == "auto" else args.account
+    unreadable = [f"{a['name']}: {a['error']}" for a in accounts if a.get("error")]
+    if name is None and len(unreadable) == len(accounts):
+        # Not a quota floor: the readings failed (Codex CLI missing or changed, a login lost).
+        return None, "no Codex account could be read: " + "; ".join(unreadable)[:400]
     account = by_name.get(name)
     if account is None:
-        return None, ("no Codex account is above its quota floors" if name is None
-                      else f"unknown account: {name}")
+        return None, ("no Codex account is above its quota floors"
+                      + (f" (unreadable: {'; '.join(unreadable)[:300]})" if unreadable else "")
+                      if name is None else f"unknown account: {name}")
     if not account["eligible"]:
         return None, f"account {name} is below a quota floor, blocked or unreadable"
     return account, None
@@ -321,11 +417,11 @@ def session_settings(attempt, model, effort, resumed_from=None, home=None):
             "session_log": None}
     thread = None
     try:
-        with open(attempt / "events.jsonl") as events:
+        with open(attempt / "events.jsonl", encoding="utf-8", errors="replace") as events:
             for line in events:
                 try:
                     event = json.loads(line)
-                except json.JSONDecodeError:
+                except ValueError:
                     continue
                 if not isinstance(event, dict):
                     continue
@@ -371,7 +467,7 @@ def session_settings(attempt, model, effort, resumed_from=None, home=None):
                 for part, into, keep in ((line[:cut], before, None), (line[cut:], total, seen)):
                     try:
                         walk(json.loads(part), into, keep)
-                    except json.JSONDecodeError:
+                    except ValueError:  # includes a UTF-8 character split at the offset
                         continue
         if total:
             # Also present after a cancellation. A resumed session keeps counting, so
@@ -386,7 +482,16 @@ def session_settings(attempt, model, effort, resumed_from=None, home=None):
     return info
 
 
+def time_limit(max_minutes, provider):
+    """(minutes, where from): --max-minutes as given (0: no limit), else the provider's default, else none."""
+    if max_minutes is not None:
+        return max_minutes, "explicit"
+    default = DEFAULT_MAX_MINUTES.get(provider or "")
+    return (default, "provider default") if default else (0, "none")
+
+
 def launch(args):
+    args.max_minutes, limit_from = time_limit(args.max_minutes, args.provider)
     task_dir = Path(args.task_dir).resolve()
     brief = Path(args.brief).resolve() if args.brief else task_dir / "brief.md"
     workdir = Path(args.cd).resolve() if args.cd else Path.cwd()
@@ -426,15 +531,27 @@ def launch(args):
                         weekly_remaining_percent=left)
         quota = {"floor_percent": args.floor_percent, "at_launch": left, "last": left, "stopped": None}
     try:
+        process_table()  # a worker that cannot be followed or stopped is never started
+    except InspectionError as error:
+        return fail(f"process inspection unavailable, nothing launched: {error}")
+    try:
         attempt = next_attempt(task_dir)
     except RuntimeError as error:
         return fail(str(error))
-    (attempt / "brief.md").write_text(brief.read_text())
+    text = brief.read_text()
+    # A resumed session already has the rules from its first brief.
+    footer = not args.no_footer and not args.resume
+    if footer:
+        text = text.rstrip("\n") + "\n" + FOOTER["read-only" if args.sandbox == "read-only" else "edit"]
+    (attempt / "brief.md").write_text(text)
     cmd = build_command(args, attempt)
     resumed_from = None
     home = account["codex_home"] if account else None
     if args.resume and (log_path := session_log(args.resume, home)):
         resumed_from = (str(log_path), log_path.stat().st_size)
+    # Only the quota readings need the Open Math OS Platform key, which also controls the
+    # user's VM and projects: the worker never gets it (this launcher keeps it for its readings).
+    env = {k: v for k, v in (env or os.environ).items() if k != "OPENMATHOS_PLATFORM_KEY"}
     try:
         with open(attempt / "brief.md") as stdin, open(attempt / "events.jsonl", "w") as out, \
                 open(attempt / "stderr.log", "w") as err:
@@ -446,14 +563,23 @@ def launch(args):
         print(json.dumps({"attempt_dir": str(attempt), "exit_code": code,
                           "error": str(error)}))
         return code
-    record = {"attempt_dir": str(attempt), "pid": proc.pid, "pgid": proc.pid,
-              "started": start_time(proc.pid), "launcher_pid": os.getpid(),
-              "launched_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
-              "workdir": str(workdir), "command": cmd}
-    write_atomic(attempt / "process.json", json.dumps(record, indent=2) + "\n")
+    try:
+        started = start_time(proc.pid)
+        if started is None:
+            raise InspectionError("the worker just started has no start time")
+        record = {"attempt_dir": str(attempt), "pid": proc.pid, "pgid": proc.pid,
+                  "started": started, "launcher_pid": os.getpid(),
+                  "launched_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+                  "workdir": str(workdir), "command": cmd}
+        write_atomic(attempt / "process.json", json.dumps(record, indent=2) + "\n")
+    except (InspectionError, OSError) as error:
+        # Never leave a worker running that nothing records: stop it and its group now.
+        stop_own(proc, args.grace)
+        write_atomic(attempt / "exit-status", "2\n")
+        return fail(f"worker stopped: its launch could not be recorded ({error})", attempt_dir=str(attempt))
 
     def forward(signum, _frame):
-        stop_tree(proc.pid, proc.pid, args.grace)
+        stop_own(proc, args.grace)
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, forward)
@@ -480,25 +606,27 @@ def launch(args):
                     next_check = time.monotonic() + poll
                     continue
                 # Stop the worker and its builds, as `cancel` does.
-                stop_tree(proc.pid, proc.pid, args.grace)
+                stop_own(proc, args.grace)
                 code = proc.wait()
                 break
         code = (124 if timed_out else QUOTA_FLOOR_EXIT if quota and quota["stopped"]
                 else (128 - code if code < 0 else code))
     finally:
         if proc.poll() is None:
-            stop_tree(proc.pid, proc.pid, args.grace)
+            stop_own(proc, args.grace)
             code = proc.wait()
             code = 128 - code if code < 0 else code
         write_atomic(attempt / "exit-status", f"{code}\n")
     settings = session_settings(attempt, args.model, args.effort, resumed_from, home)
     settings["requested"]["provider"] = args.provider or "default"
     settings["requested"]["resume"] = args.resume or None
+    settings["requested"]["brief_footer"] = footer
     if account:
         settings["codex_account"] = {"name": account["name"], "codex_home": account["codex_home"],
                                      "weight": account["weight"], "headroom": account["headroom"],
                                      "reading": account["reading"]}
     settings["requested"]["max_minutes"] = args.max_minutes or None
+    settings["requested"]["max_minutes_from"] = limit_from
     settings["time_limit_reached"] = timed_out
     if quota:
         settings["openmathos_quota"] = quota
@@ -587,10 +715,20 @@ def leftovers(attempt, record, grace=None):
     return stop_tree(record["pid"], record["pgid"], grace, follow_root=False, window=window)
 
 
+def unverified(attempt, error, code, **extra):
+    print(json.dumps({"attempt_dir": str(attempt), "state": "unverified",
+                      "note": f"process inspection unavailable ({error}): nothing is signalled", **extra}))
+    return code
+
+
 def status(args):
     attempt = attempt_dir(args)
     if attempt is None:
         return fail("no attempt found")
+    try:
+        process_table()  # with `ps` failing, a live worker would look gone
+    except InspectionError as error:
+        return unverified(attempt, error, 0, leftover_processes=None)
     record, state = inspect(attempt)
     left = leftovers(attempt, record) if record and state["state"] in ("finished", "interrupted") else {}
     print(json.dumps({"attempt_dir": str(attempt), **state, "leftover_processes": left}))
@@ -601,6 +739,10 @@ def cancel(args):
     attempt = attempt_dir(args)
     if attempt is None:
         return fail("no attempt found")
+    try:
+        process_table()
+    except InspectionError as error:
+        return unverified(attempt, error, 3, surviving_processes=None)
     record, state = inspect(attempt)
     if state["state"] == "unverified":
         print(json.dumps({"attempt_dir": str(attempt), "before": state["state"], **state,
@@ -652,10 +794,13 @@ def main():
     run.add_argument("--dangerously-bypass-approvals-and-sandbox", action="store_true",
                      help="'yolo' mode: only on the user's explicit choice")
     run.add_argument("--codex", default="codex", help="Codex CLI executable")
+    run.add_argument("--no-footer", action="store_true",
+                     help="do not append the standard rules to the brief (for a brief that already has them)")
     run.add_argument("--grace", type=float, default=20)
-    run.add_argument("--max-minutes", type=float, default=0,
+    run.add_argument("--max-minutes", type=float, default=None,
                      help="stop the worker and its builds after this many minutes (0: no limit); "
-                          "the launcher then exits with 124")
+                          "the launcher then exits with 124. Default: 45 with --provider openmathos, "
+                          "otherwise no limit")
     run.add_argument("--floor-percent", type=float, default=5,
                      help="with --provider openmathos: share of the team's weekly quota left untouched "
                           "(lower it only on the user's instruction)")

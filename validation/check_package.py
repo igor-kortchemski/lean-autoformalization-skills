@@ -139,6 +139,13 @@ def main():
     for script in sorted(p for p in ROOT.rglob("*.py") if not {".git", ".lake"} & set(p.parts)):
         compile(script.read_text(), str(script), "exec")
         scripts.append(script.name)
+    shell_scripts = []
+    for script in sorted(p for p in ROOT.rglob("*.sh") if not {".git", ".lake"} & set(p.parts)):
+        shell = "zsh" if script.read_text().startswith("#!/bin/zsh") else "sh"
+        check = subprocess.run([shell, "-n", str(script)], capture_output=True, text=True)
+        assert check.returncode == 0, f"{script}: {check.stderr}"
+        assert os.access(script, os.X_OK), f"Shell script not executable: {script}"
+        shell_scripts.append(script.name)
     shell_examples = [example for path in sorted(files)
                       for example in re.findall(r"```sh\n(.*?)\n```", path.read_text(), re.S)]
     assert shell_examples, "No Codex shell examples found"
@@ -153,6 +160,7 @@ def main():
         whitespace_exit = whitespace.returncode
     report = {"markdown_files": len(files), "local_links": link_count,
               "yaml_skills": metadata, "claude_agents": agents, "python_scripts": scripts,
+              "shell_scripts": shell_scripts,
               "shell_examples": len(shell_examples),
               "shell_syntax_exit": syntax.returncode,
               "git_diff_check_exit": whitespace_exit,

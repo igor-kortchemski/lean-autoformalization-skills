@@ -9,7 +9,10 @@ also freezes the Lake configuration (`lakefile.lean`, `lakefile.toml`,
 `lean-toolchain`, `lake-manifest.json`: contents, and which of them exist) and
 the source state of every dependency of the manifest: for a Git dependency its
 commit and a fingerprint of any local change or untracked file, outside `.lake`;
-for a path dependency a hash of its files outside `.lake` and `.git`. With
+for a path dependency a hash of its files outside `.lake` and `.git`. It refuses
+an `--out` inside `--root`, where a worker could rewrite the record, and a Lake
+project whose `lake-manifest.json` does not exist yet: the first build creates
+it, and `check` would then report the configuration changed. With
 `--decl` (and the `--module` files that declare them), it builds those modules
 (`lake -R build`), then saves, printed by Lean with `pp.all` and no size limit,
 then hashed under the declaration's full name, the type of each named
@@ -46,6 +49,16 @@ imports directly and that are not frozen themselves; the printed values already
 catch any change of meaning they cause. It reads files under `--root` (default:
 the current directory), so it works in a worktree, and exits with 0 when all
 pass, 1 otherwise (2 when `record` cannot record).
+
+`check --axioms DECL` (repeatable) is the seal's axiom gate: after the gates
+above, on the same build (the record's frozen modules and any `--module` given,
+built once), one Lean probe imports those modules and runs `collectAxioms` on
+each named declaration, as `lean-library`'s `check_library.py` does. It prints
+one line per declaration and fails on any axiom outside `propext`,
+`Classical.choice` and `Quot.sound` (`sorryAx` included), on a missing
+declaration, and on incomplete output. Name the node being sealed, not the
+whole file: the other nodes may still be holes. It does not check the
+independent re-audit.
 """
 import argparse
 from datetime import datetime, timezone
@@ -397,6 +410,66 @@ def probe_output(root, modules, decls, lake):
     return found, oleans
 
 
+# The axioms a sealed proof may use; `sorryAx` (a hole) and any other axiom fail.
+ALLOWED_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
+
+# One line per declaration, by its position in `decls`, then an end line: a missing line shows incomplete output.
+AXIOM_PROBE = """open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let decls : Array Name := #[{decls}]
+  let mut out : Array String := #[]
+  for i in [:decls.size] do
+    if env.contains decls[i]! then
+      let names := (← collectAxioms decls[i]!).toList.map toString
+      let used := String.intercalate " " names
+      out := out.push s!"[axioms {nonce}] {{i}} uses: {{used}}"
+    else
+      out := out.push s!"[axioms {nonce}] {{i}} missing"
+  logInfo (String.intercalate "\\n" (out.push "[axioms {nonce}] end").toList)
+"""
+
+
+def axiom_probe(modules, decls, nonce):
+    return "import Lean\n" + "".join(f"import {m}\n" for m in modules) + AXIOM_PROBE.format(
+        nonce=nonce, decls=", ".join(lean_name(d) for d in decls))
+
+
+def axiom_results(output, decls, nonce):
+    """(label, state) for each declaration, from the axiom probe's output; the state is OK or why not."""
+    marker, found, ended = f"[axioms {nonce}] ", {}, False
+    for line in output.splitlines():
+        index, _, rest = line.partition(marker)[2].partition(" ")
+        if index == "end":
+            ended = True
+        elif index.isdigit():
+            found[int(index)] = rest
+    results = []
+    for i, decl in enumerate(decls):
+        rest = found.get(i) if ended else None
+        if rest is None:
+            results.append((f"axioms of {decl}", "NO RESULT (incomplete probe output)"))
+        elif rest == "missing":
+            results.append((f"axioms of {decl}", "MISSING (no such declaration)"))
+        else:
+            used = rest.removeprefix("uses:").split()
+            bad = [a for a in used if a not in ALLOWED_AXIOMS]
+            results.append((f"axioms of {decl} ({', '.join(used) or 'none'})",
+                            f"FORBIDDEN AXIOM ({', '.join(bad)})" if bad else "OK"))
+    return results
+
+
+def axiom_check(root, modules, decls, lake):
+    """One Lean probe on the built MODULES: (label, state) for each declaration of DECLS."""
+    nonce = os.urandom(8).hex()
+    try:
+        output = run_lean(root, axiom_probe(modules, decls, nonce), lake)
+    except RuntimeError as error:
+        last = (str(error).splitlines() or ["no output"])[-1]
+        return [(f"axioms of {d}", f"NOT CHECKED (the probe failed: {last})") for d in decls]
+    return axiom_results(output, decls, nonce)
+
+
 def elided(text):
     """Whether Lean elided a subterm: a `⋯` outside string literals and «names»."""
     return ELIDED in re.sub(r'"(?:\\.|[^"\\])*"|«[^»]*»', "", text)
@@ -500,7 +573,20 @@ def statement_names(root, paths):
 
 
 def record(args):
+    if not (args.file or args.holes or args.decl):
+        # A record with no target would make `check` pass while checking no statement.
+        print("nothing to freeze: give --file, --holes or --decl", file=sys.stderr)
+        return 2
     root = Path(args.root).resolve()
+    if Path(args.out).resolve().is_relative_to(root):
+        # A worker can write anywhere in the project: the record that checks its work must be out of its reach.
+        print(f"--out {args.out} is inside the project: keep the record outside it", file=sys.stderr)
+        return 2
+    if any((root / name).is_file() for name in ("lakefile.lean", "lakefile.toml")) \
+            and not (root / "lake-manifest.json").is_file():
+        # The first build creates it, and `check` would then see the configuration changed.
+        print("lake-manifest.json does not exist yet: run `lake build` once, then record", file=sys.stderr)
+        return 2
     head = git(root, "rev-parse", "HEAD")
     data = {"format": FORMAT,
             "recorded_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
@@ -671,9 +757,18 @@ def check(args):
                         + "; ".join(f"hole of approved line {at}: {', '.join(p[:3])}"
                                     for at, p in bad) + ")"))
     types = data.get("types")
+    recorded = types["modules"] if types else []
+    modules = (recorded + [m for m in args.module if m not in recorded]) if args.axioms else recorded
+    build_error = None
+    if modules:
+        try:
+            build(root, modules, args.lake)  # once, for the frozen declarations and the axioms
+        except RuntimeError as error:
+            build_error = error
     if types:
         try:
-            build(root, types["modules"], args.lake)
+            if build_error:
+                raise build_error
             found, oleans = probe_output(root, types["modules"], types["decls"], args.lake)
             new, old = {k: sha(t.encode()) for k, t in found.items()}, types["sha256"]
             changed = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
@@ -690,6 +785,14 @@ def check(args):
             state = f"NOT BUILT OR NOT ELABORATED ({(str(error).splitlines() or ['no output'])[-1]})"
         results.append(("frozen declarations (types, definition values and dependency .olean files)",
                          state))
+    if args.axioms:
+        why = None if modules and not build_error else \
+            f"the build failed: {(str(build_error).splitlines() or ['no output'])[-1]}" if modules else \
+            "no module to import: the record has none, give --module"
+        results += axiom_check(root, modules, args.axioms, args.lake) if why is None else \
+            [(f"axioms of {d}", f"NOT CHECKED ({why})") for d in args.axioms]
+    if not results:
+        results.append(("frozen targets", "NONE (the record freezes no file, hole or declaration)"))
     passed = all(state == "OK" for _, state in results)
     for path, state in results:
         print(f"{path}: {state}")
@@ -717,6 +820,11 @@ def main():
     chk.add_argument("record", help="JSON record written by `record`")
     chk.add_argument("--root", default=".", help="project root or worktree (default: current directory)")
     chk.add_argument("--lake", default="lake", help="Lake executable")
+    chk.add_argument("--axioms", action="append", default=[], metavar="DECL",
+                     help="declaration whose axioms must lie within propext, Classical.choice and Quot.sound: "
+                          "the node being sealed (repeatable)")
+    chk.add_argument("--module", action="append", default=[], metavar="MODULE",
+                     help="with --axioms, a module to import besides the record's frozen modules")
     args = parser.parse_args()
     return {"record": record, "check": check}[args.action](args)
 

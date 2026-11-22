@@ -100,7 +100,7 @@ Imprecisions go to `MANUSCRIPT_RECOMMENDATIONS.md`.
 
 An error found in a work the paper cites or relies on is not a difference of
 the paper: record it, whatever the publication status, in
-`CITED_WORKS_ERRATA.md` (template in `lean-workflow/assets/`), as suspected until
+`CITED_WORKS_ERRATA.md` (template in this folder, `lean-workflow/assets/`), as suspected until
 an independent audit confirms it. When the paper relies on the false claim,
 also record the affected step here as an error in the paper. At the close, give
 the register's outcome here: the confirmed and suspected entries, or that no

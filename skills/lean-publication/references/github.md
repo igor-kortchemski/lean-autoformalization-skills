@@ -13,26 +13,71 @@ incompatibilities with existing project constraints before changing them.
 
 ## Help readers find, check, and use the result
 
-Make the README answer four questions near the top:
+Write the README for a mathematician who has never seen the project. It
+answers four questions near the top: what is proved, where to start, how to
+verify it, and how to cite or help. A paper formalization follows this
+outline; a library follows `lean-library`.
 
-- **What is proved?** Link the paper and main Lean declarations, give a brief
-  mathematical summary and honest status, and explain material assumptions or
-  gaps. Link the shared correspondence record for full scope, proof-route
-  differences, verification and how the formalization was produced. Keep internal process logs out of the main reading path.
-- **Where do I start?** Give a clear entry file and, when useful, a short module
-  map. Use meaningful names, module explanations, and docstrings for the public
-  mathematical interface. A reader should find the main statements without
-  installing Lean.
-- **How do I verify it?** Provide a copyable quick start with the actual clone
-  URL, the cited release checkout when applicable, prerequisites, cache retrieval,
-  and build/check commands. Link the
+```text
+# <paper title>       exact, as the Palomar entry's title (palomar.md)
+[CI] [Comparator]     live workflow badges, or one dated status line
+Lean 4 and Mathlib formalization of <title> (arXiv:<id>v<N>) by <authors>,
+<journal reference if published>. **One bold status sentence**: what is
+proved, the permitted axioms, no sorry outside the Challenge, the registry
+entry if registered. Links: statements · correspondence record · verification.
+
+## Main results       paper result → linked Lean declaration → one-line statement
+## Where to start     the Challenge or main-results file and a few entry points
+## Verify             pins, clone, cache, build, axiom and Comparator checks
+## How it was made    models and tools, reviews, what is not claimed
+## License and citation
+```
+
+- **Main results.** Link the paper version formalized and give a brief
+  mathematical summary. Index the table by the paper's results, not by
+  modules, with one line of mathematics per result; about ten rows at most,
+  the others in the shared correspondence record. A short paragraph follows:
+  material assumptions, corrections (their number and a link to the report's
+  "Corrections to the paper" section, never to the private drafts), conditional
+  statements, and what is not formalized. Link the record for full scope,
+  proof-route differences and verification.
+- **Where to start.** Give the Challenge or main-results file and three to six
+  entry points; a longer module map goes in a linked file or the API
+  documentation. Use meaningful names, module explanations, and docstrings for
+  the public mathematical interface. A reader should find the main statements
+  without installing Lean.
+- **Verify.** Provide a copyable quick start with the actual clone URL, the
+  cited release checkout when applicable, prerequisites, cache retrieval, and
+  build/check commands, without local wrapper scripts. Link the
   [Lean setup guide](https://leanprover-community.github.io/install/project.html)
   and explain opening the project folder in VS Code. Normally use
   `lake exe cache get` for Mathlib projects; reproduce committed pins without
-  `lake update`. Test the commands on the candidate.
-- **How do I cite or help?** Credit authors and contributors, state the license
-  and maintenance status, and give citation and issue/pull-request guidance.
-  A short paragraph can suffice; reuse an existing `CONTRIBUTING.md`.
+  `lake update`. Say in one paragraph what CI and Comparator check, and link
+  the record for the cited commit. Test the commands on the candidate.
+- **How it was made.** Name the models, tools and methods, the reviews, and
+  what is not claimed, such as a human line-by-line review of the proofs.
+- **License and citation.** Credit authors and contributors, state the license
+  (it does not cover the manuscript) and maintenance status, and give citation
+  and issue/pull-request guidance. A short paragraph can suffice; reuse an
+  existing `CONTRIBUTING.md`.
+
+Keep the README to about 60–120 lines: proof sketches, module tables, check
+counts and verification histories go in the correspondence record or `docs/`.
+Describe the current state only, and date each count or check result; the
+history of attempts belongs in the verification records. Address readers, not
+the maintainer: no "the user", "as requested", "approved", "now proved" or
+milestones, and no handoffs, agent instructions, installed skills or other
+internal process logs in the reading path. Rewrite a development README for the
+export rather than copying it, and search the public README for these traces
+during the public-content review.
+
+After each change of state (first push, release, registration), reread the
+rendered README: remove pre-publication statements such as "not yet public",
+replace a status line by live badges, and add the registry entry. Take the
+registration state from the live registry, not from the repository's own
+records, which may predate it: the `palomar/<id>-v<n>/<commit>` tags of the
+repository's `PalomarArchive` fork list its registered versions, and the
+registry gives each entry's version and registered commit.
 
 For new citation metadata, prefer `CITATION.cff`; retain an adequate existing
 file such as `CITATION.bib`. Distinguish the paper citation from the formalization
@@ -51,11 +96,15 @@ signals or successful comparison when that job was skipped. Reuse the workflow
 without duplicate runs, a custom badge server, or infrastructure solely for
 display. Do not silently substitute one combined badge for the requested pair.
 State missing, pending, or incompatible checks honestly; never fabricate a pass.
-A branch badge does not certify a release commit: link its actual verification
+A static image, such as a fixed "passed" badge, is not a workflow badge: state
+a local result in the dated status line with its record instead. A branch
+badge does not certify a release commit: link its actual verification
 evidence separately. During local preparation, prepare the badge links and mark
 checks unrun until their real destinations and results are available.
 
-Use a succinct repository description and relevant topics. Verify rendered maths
+Give the repository a one-line description of the mathematics, without
+process or status, and topics (`lean4`, `mathlib`, `formalization` and the
+field). Verify rendered maths
 and links. Preserve the user's Markdown conventions; use inline `$...$` and
 display `$$` on separate lines, with blank lines around display blocks and no
 undefined macros.
@@ -76,9 +125,8 @@ Keep its verification surface small:
 - A proved Solution exposes the matching declarations. Reconcile the comparison
   list with every advertised result and inspect relevant definition dependencies.
 - A reviewed configuration identifies Challenge, Solution, theorem names, and
-  permitted axioms. Apply Palomar's axiom allowlist and any stricter project
-  policy. Report conflicts with an established trust policy; never permit
-  `sorryAx` in a claimed proof or loosen policy merely to make a check pass.
+  permitted axioms, those of [requirements.md](requirements.md) and
+  [`lean-workflow`'s build and kernel discipline](../../lean-workflow/SKILL.md#build-and-kernel-discipline).
 - A reproducible check uses pinned, compatible tooling and records the candidate,
   configuration, compared declarations, and actual outcome. Prefer supported
   modern tooling; do not upgrade an existing toolchain without authorization.
@@ -88,7 +136,7 @@ Use the pinned toolchain's supported interface; current Lake integrates
 [Challenges and External Checkers](https://lean-lang.org/doc/reference/latest/Build-Tools-and-Distribution/Lake/)
 for configuration and platform requirements. Prefer a compatible Linux check
 over disabling isolation. Run comparison at meaningful integration/publication
-checkpoints, rather than after every helper edit. Reuse an equivalent full
+checkpoints. Reuse an equivalent full
 Palomar preflight for the same candidate and comparison scope.
 
 Explain concrete exceptions, such as an incompatible frozen toolchain or an
@@ -111,7 +159,10 @@ project. Do not add a site merely to decorate the release.
 For a new public export, include all advertised proofs and required modules,
 declared public dependencies, toolchain/configuration/manifest, documentation,
 and licenses. Exclude generated `.lake` output and private working material.
-Inspect the tree and any history being published, preserving provenance. Keep
+Inspect the tree and any history being published, preserving provenance.
+Commits meant for a public repository carry the maintainer's public identity,
+such as a GitHub noreply address, never a local host address; check the author
+and committer of every commit before the first push. Keep
 the development checkout intact when an isolated export is appropriate.
 
 A GitHub Release is optional for a repository publication request. When

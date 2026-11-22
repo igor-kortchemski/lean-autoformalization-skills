@@ -1,6 +1,6 @@
 ---
 name: lean-library
-description: Build, maintain, or audit a reusable Lean library that other researchers, Mathlib, or Tau Ceti could use. Covers layering and namespaces, a build in which green means checked, one repository check, client-facing API design, documentation, API changes, an outside-consumer test, upstream routes, and an audit for public reuse. Use when setting up a library, turning campaign code into one, reviewing its public API, preparing an upstream candidate, or auditing it for reuse; not for proving a result (lean-workflow), choosing the encoding of one paper's statements (lean-project-architecture), or publishing a release (lean-publication).
+description: Build, maintain, or audit a reusable Lean library (layering, checked build, API, documentation) for other researchers, Mathlib, or Tau Ceti. Use when setting up a library, turning campaign code into one, reviewing its public API, preparing an upstream candidate, or auditing it for reuse; not for proving a result (lean-workflow), encoding one paper's statements (lean-project-architecture), or publishing a release (lean-publication).
 license: CC-BY-4.0
 ---
 
@@ -31,7 +31,8 @@ The other skills assume a paper companion. A library states in its
   Comparator for every advertised named result; a library names the results a
   Challenge covers, or states that it publishes with the axiom check only and
   labels its releases accordingly;
-- where errors found in its sources go (`lean-workflow`'s registers apply);
+- where errors found in its sources go (`lean-workflow`'s
+  [registers](../lean-workflow/references/corrections.md) apply);
 - its pins, namespace rule, maintainer, and the installed skill tag.
 
 ## Layer the library by mathematics
@@ -55,10 +56,10 @@ stays optional.
   `Lib.Topology`), not after the application that first needed the lemma.
   Moving generic lemmas out of an application namespace later is a breaking
   rename of every one of them.
-- Put source numbering (a paper's Theorem 2.3, a book's Lemma 4.22) in
+- Put source numbering (a paper's Theorem 2.3, a book's Lemma 3.17) in
   docstrings and the coverage index, never as the only name of a declaration.
   Cite as Mathlib does: the source is an entry of `docs/references.bib`, and
-  docstrings use one fixed form, such as `[Author2021], Lemma 4.22`, which
+  docstrings use one fixed form, such as `[Author2019], Lemma 3.17`, which
   doc-gen4 links to the bibliography.
 - Give each definition and convention one authoritative home.
 - Keep layers that could move upstream free of vendored or non-Mathlib
@@ -77,27 +78,13 @@ library as one `lean_lib` with `globs = ["Lib.*"]` and make it the default
 target. Keep examples and regression files in a separate directory, such as
 `LibTest/`, outside the default target and compiled by the check.
 
-Set the library's options in the Lake configuration as Mathlib does:
-`autoImplicit = false`, `maxSynthPendingDepth = 3` (so instance search behaves
-as it will upstream), and Mathlib's style linters with the `weak.` prefix
-(`weak.linter.style.native`, `weak.linter.style.maxHeartbeats`,
-`weak.linter.style.longFile = 1500`, and `weak.linter.style.header` if the
-library targets Mathlib, whose copyright header it requires), so that a module
-importing only core or Batteries still compiles. Do not set `warningAsError`
-there: it would break the campaign mode below and turn a consumer's
-deprecation warnings into errors. The check fails on warnings instead
-(`lake build --wfail`), as Mathlib's CI does. Use the module system when the
-pinned toolchain and Mathlib do. Pin Lean and Mathlib exactly (`rev` is a full
-commit) and commit `lake-manifest.json`. An upgrade is its own commit, changing
-`lean-toolchain`, the Lake configuration and the manifest together, followed by
-the full check.
-These files are owner decisions; during a campaign the orchestrator's freeze
-record also covers them, so any change, a Mathlib bump included, needs the
-user's approval and a new record.
-
-Vendor a non-Mathlib source only with a `vendor/<package>/README.md` recording
-its upstream URL, commit, license, and every compatibility edit; keep its
-per-file notices and the library's toolchain.
+Set up the Lake options and linters, exact pins, vendored sources, CI jobs and
+release kernel replay once, following
+[references/build-and-check.md](references/build-and-check.md). The pins, the
+toolchain and the Lake configuration are owner decisions; during a campaign the
+orchestrator's freeze record also covers them, so any change, a Mathlib bump
+included, needs the user's approval and a new record. Vendor a non-Mathlib
+source only with the record that reference describes.
 
 Avoid `set_option` in library code. Give each unavoidable one the narrowest
 scope (`in`) and a comment; heartbeat raises are local and commented, which the
@@ -129,23 +116,17 @@ still fails on any other axiom. It accepts any `sorry`; the orchestrator's
 `freeze_check.py` checks that only registered holes remain. The supported
 branch and every release pass without it.
 
-CI runs exactly this command with the Mathlib cache (`lean-action` with
-`use-mathlib-cache`). Add a second, non-blocking job for Mathlib's linters: in
-its disposable checkout, add `weak.linter.mathlibStandardSet = true` to the
-Lake configuration (a TOML configuration takes no option from the command
-line), build the library, report the warnings, then run
-`check.py --lint-report` for the environment linters (`#lint`, Mathlib's own
-included). Once it reports nothing, make it blocking: `lake build --wfail` and
-`check.py --lint-report --strict`. A `nolint` needs a reason in the docstring.
+CI runs exactly this command, plus a Mathlib-linter job
+([references/build-and-check.md](references/build-and-check.md#ci-jobs)). A
+`nolint` needs a reason in the docstring.
 
 Text searches for `sorry`, `admit`, `axiom`, `native_decide`, `opaque`,
 `implemented_by`, `@[extern]`, `debug.skipKernelTC` and heartbeat raises are
 discovery tools; the generated audit is the evidence for the axiom closure. It
 neither replays declarations in the kernel nor shows that statements say what
-is intended. For a release, also replay the default targets in the kernel in
-CI: `lake check` exports them, replays them, and refuses non-standard axioms
-(its sandbox needs `bwrap`, so Linux); `lean-action` offers the same through
-its `leanchecker` input. Use Comparator for the results a Challenge covers.
+is intended: a release also replays the default targets in the kernel
+([references/build-and-check.md](references/build-and-check.md#kernel-replay-for-a-release)),
+and Comparator checks the results a Challenge covers.
 
 ## Design the API from a client's side
 
@@ -216,6 +197,9 @@ supplies the module map and API index.
   `docs/build/`, that requires the library by path; publishing it is optional.
 - Label agent-operational files (handovers, roadmaps, `AGENTS.md`) as internal
   or keep them out of the published tree; no absolute local paths.
+- Write the README for users, not the maintainer, and describe the current
+  state: no "as requested", progress notes or milestones (`lean-publication`'s
+  README guidance).
 
 ## Change the API deliberately
 
@@ -226,8 +210,9 @@ destination forbids a compatibility layer. Rebuild known consumers, such as
 paper projects, against a breaking change in a scratch copy and record the
 result.
 
-Changes to public statements, names, imports, or dependencies need the owner's
-decision. A frozen statement changes only through the project's freeze
+Changes to the public interface (public statements, names, and public imports
+that change what downstream code sees) and to dependencies need the owner's
+decision; ordinary import maintenance does not. A frozen statement changes only through the project's freeze
 protocol, with a successor record linked to the old one, which is kept. A
 release is a tagged commit that passes the check, with a changelog entry and
 the version in the Lake configuration.

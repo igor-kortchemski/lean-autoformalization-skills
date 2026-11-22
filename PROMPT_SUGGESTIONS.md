@@ -20,7 +20,7 @@ shorter `lean-workflow` starters below.
 
 ```text
 Use /lean-orchestrator to prepare a formalization of [theorem] from the sources
-in [sources/]. Launch one background Codex worker on gpt-6-astra (high effort) to
+in [sources/]. Launch one background Codex worker on gpt-6.2-astra (high effort) to
 find the most formalization-friendly proof, have an Opus subagent (high effort)
 audit its findings, then have a Sonnet subagent write [blueprint.md] with the
 proof outline. Ask me your questions before starting.
@@ -35,7 +35,7 @@ declared scope], following [blueprint or paper]. Apply the profile's caps
 workers launched as background Codex processes (Kimi K3.1 Pro at high through
 Open Math OS by default, GPT 6 Luna at xhigh as the fallback), and Sol
 upgrades. Audits should be done by Sonnet, and if there is a particularly
-difficult part of the code to write you can move it to GPT 6.1 Sol (medium)
+difficult part of the code to write you can move it to GPT 6.2 Sol (medium)
 within the Sol cap. Build the dependency graph, have the
 key statements audited and present them to me for approval before freezing
 them, then prove node by node with sealing and re-audit. Make a detailed plan

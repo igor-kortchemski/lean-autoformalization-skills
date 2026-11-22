@@ -18,6 +18,11 @@ resumption in a new session, and with `--end` when a session leaves the campaign
   before it started (recorded by the launcher since version 2.0.0) or, failing
   that, with the previous counted attempt of the same session; a resumed attempt
   with neither is listed, not counted.
+- Claude workers of an optional `claude-workers` launcher (not included): `outcome.json` of every
+  attempt under `PROJECT/.orchestration` (its `model_usage` per model), each
+  attempt counted once even when a copy brought back from a worker node sits
+  beside it. Attempts run on a worker node count once their folders are copied
+  back into `.orchestration`.
 - Open Math OS VM workers: `usage.json` of every run folder, written by
   `vm_worker.py wait` or `status`. The VM does not split cached input
   tokens or reasoning tokens: those cells read "not recorded".
@@ -281,6 +286,40 @@ def add_codex(ledger, orchestration):
 
 # Open Math OS VM workers
 
+def add_claude_workers(ledger, orchestration):
+    """Claude workers of an optional `claude-workers` launcher: every `outcome.json` under ORCHESTRATION.
+
+    An outcome copied back from a worker node may sit beside a copy of the same attempt: each attempt (its
+    session and end time) is counted once."""
+    counted = set()
+    for parent, dirs, names in os.walk(orchestration):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        if "outcome.json" not in names or "settings.json" in names:
+            continue  # a Codex attempt has settings.json
+        folder = Path(parent)
+        outcome = read_json(folder / "outcome.json")
+        if not isinstance(outcome, dict) or "model_usage" not in outcome and "models_observed" not in outcome:
+            continue
+        attempt = (outcome.get("session_id"), outcome.get("finished_at"))
+        if attempt[0] and attempt in counted:
+            continue
+        counted.add(attempt)
+        if not ledger.in_window(parse_time(outcome.get("finished_at"))):
+            continue
+        name = str(folder.relative_to(orchestration))
+        usage = outcome.get("model_usage")
+        if not isinstance(usage, dict) or not usage:
+            ledger.missing.append(f"Claude worker {name}: no model usage recorded ({outcome.get('status')})")
+            continue
+        agent = f"Claude worker ({outcome.get('account') or 'account not recorded'})"
+        for model, row in sorted(usage.items()):
+            fresh, read, write = (row.get(k) or 0 for k in ("inputTokens", "cacheReadInputTokens",
+                                                            "cacheCreationInputTokens"))
+            ledger.add(("Claude worker", agent, model, outcome.get("effort") or "not recorded"),
+                       {"input": fresh + read + write, "cached": read, "cache_write": write,
+                        "output": row.get("outputTokens"), "reasoning": row.get("thinkingTokens")})
+
+
 def add_vm(ledger, orchestration):
     for parent, dirs, names in os.walk(orchestration):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
@@ -347,6 +386,7 @@ def report(args):
     add_claude(ledger, {**sessions, **whole})
     if orchestration.is_dir():
         add_codex(ledger, orchestration)
+        add_claude_workers(ledger, orchestration)
         add_vm(ledger, orchestration)
     else:
         ledger.missing.append(f"no {orchestration}: no Codex or VM worker counted")
@@ -360,7 +400,7 @@ def report(args):
                           "not_counted": ledger.missing}, indent=1))
         return 0
     print(f"Token use for {project}, counted {now()}.\n")
-    print("Count: sessions for the coordinator, subagents, Codex attempts, or VM runs (once per effort "
+    print("Count: sessions for the coordinator, subagents, Codex or Claude worker attempts, or VM runs (once per effort "
           "they used). Input tokens "
           "include cached ones and output tokens include reasoning ones; Total is input plus output.\n")
     print(table(ledger) if ledger.rows else "No token use found.")

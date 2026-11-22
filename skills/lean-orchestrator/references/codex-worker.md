@@ -1,17 +1,19 @@
 # Delegate a bounded task to a Codex worker
 
 Read this when the coordinator assigns work to a Codex worker (Open Math OS,
-Luna, Sol or Astra) or needs to inspect subscription quotas. Use the assigned role's model
-and effort and the shared limits in [the Claude profile](claude-profile.md).
-A Codex worker occupies one Codex slot until it
-finishes or its interruption is confirmed. Do not start it when a cap is full.
+Luna, Sol or Astra) or needs to inspect subscription quotas. Take each role's
+model and effort from the profile's
+[settings table](claude-profile.md#editable-settings), and the shared limits
+from the same [profile](claude-profile.md). A Codex worker occupies one Codex
+slot until it finishes or its interruption is confirmed. Do not start it when a
+cap is full.
 
 This route needs a logged-in Codex CLI. Check `codex exec --help` for the
-installed options before the first launch; the bundled scripts were written
-against Codex CLI 0.165.0. The examples below set `SKILL_DIR` to this skill's
-installed directory: `.claude/skills/lean-orchestrator` for a project
-installation, `~/.claude/skills/lean-orchestrator` for a personal one. Use an
-absolute path when the command runs from another directory.
+installed options before the first launch. The examples below set `SKILL_DIR`
+to this skill's installed directory: `.claude/skills/lean-orchestrator` for a
+project installation, `~/.claude/skills/lean-orchestrator` for a personal one.
+Use an absolute path when the command runs from another directory. Each
+script's docstring and `--help` describe its internals.
 
 ## Authorization for external work
 
@@ -51,28 +53,28 @@ note when the project has one.
 Include the exact Lean target and graph node, source passages or paths, usable
 inputs, owned files, the frozen statements and their files, relevant project
 rules verbatim, verified progress, failed approaches, the validation command,
-the stop condition and the expected handoff. Codex reads the project's
-`AGENTS.md` but not `CLAUDE.md`: repeat in the brief every project rule and
-frozen statement the task depends on. Frozen statements are read only, byte for
-byte; the brief states where the proof is written, following the project's
-sealing protocol, and which proof bodies the task owns. A registered hole is
-filled with proof text only: no command such as `local instance`,
-`notation`, `attribute`, or `open` and `set_option` without `in`, anywhere in
-the fill, and no comment or string left open. Helpers go in an owned helper
-module, where instances and notations are declared `local`. Instruct the worker not
-to spawn agents, launch another model process, change a frozen or protected
-statement, or edit outside its owned files. Name the skill to use, such as
-`lean-workflow`, rather than pasting the collection. Request a compact final
-message: changed files, progress, failed approaches, remaining obstacles, and
-checks actually run with their results, pointing to long outputs by path. End it
-with a one-line comment on the model or effort only if they visibly hindered
-the task; do not ask which model and effort it ran with, since it cannot tell
-and the launcher records them. The worker does not run `freeze_check.py`: the
-coordinator runs `check` at integration. The worker never changes the Lake configuration or anything under
-`.lake/packages`.
+the stop condition. Codex reads the project's `AGENTS.md` but not `CLAUDE.md`:
+repeat in the brief every project rule and frozen statement the task depends
+on. Frozen statements are read only, byte for byte; the brief states where the
+proof is written, following the project's sealing protocol, and which proof
+bodies the task owns. Name the skill to use, such as `lean-workflow`, rather
+than pasting the collection. Do not ask which model and effort the worker ran
+with, since it cannot tell and the launcher records them. The worker does not
+run `freeze_check.py`: the coordinator runs `check` at integration.
+
+The launcher appends to every first brief the standard rules, so the brief
+need not repeat them: edit only the owned files; never change a frozen or
+protected statement, the Lake configuration or `.lake/packages`; no commit;
+holes filled with proof text only (no command, nothing left open; helpers in an
+owned module with `local` instances and notations); only the granted checks; no
+agents or other model processes; stop after two materially different failed
+approaches with a diagnosis; and the compact final message (changed files,
+progress, failed approaches, remaining obstacles, checks run). The read-only
+sandbox gets a read-only variant. Pass `--no-footer` only for a brief that
+already contains these rules, such as a project's own template.
 
 List the local tools the task may use, taken from the setup's
-[tool list](claude-profile.md#campaign-phases), with absolute paths for those
+[tool list](campaign-phases.md#at-setup), with absolute paths for those
 off the worker's `PATH`: for example `rg` for searching Mathlib, or PARI/GP to
 test a candidate counterexample numerically before proving it. Name only the
 tools relevant to the task, never the whole list.
@@ -81,10 +83,9 @@ tools relevant to the task, never the whole list.
 compilation the task may need, within the profile's caps and any stricter
 project rule, and writes it in the brief as a bounded sequence of pre-granted
 checks: for example, one targeted `lake build <Module>` at a time on the owned
-modules, at most a stated number of times. Do not ask Codex workers for `nice`:
-Codex's `workspace-write` sandbox refuses to change process priority
-(`setpriority: Operation not permitted`); the compilation caps bound the load
-instead. The worker runs no other
+modules, at most a stated number of times. Do not ask Codex workers for `nice`,
+which their `workspace-write` sandbox refuses; the compilation caps bound the
+load instead. The worker runs no other
 build, in particular no whole-project build, and returns any further check it
 needs for the coordinator to run. The reservation lasts until the attempt has
 finished or its cancellation is confirmed. A build waiting on a project compile
@@ -99,7 +100,7 @@ the reviewer returns a request for it.
 
 For an upgrade to Sol or an exceptional mission, include the effort,
 deliverable, return conditions, and the prior attempts and diagnosis from the
-[escalation rules](claude-profile.md#bounded-escalation-checkpoint). The worker
+[escalation rules](claude-profile.md#escalation). The worker
 must not wait for a human reply: at a return condition, it preserves useful
 progress and returns its diagnosis.
 
@@ -107,7 +108,9 @@ progress and returns its diagnosis.
 
 From the Lean project root, with `brief.md` written, run the launcher in the
 foreground of one background command of the coordinator's shell tool, so the
-coordinator is notified when it exits instead of polling:
+coordinator is notified when it exits instead of polling. Pass the model and
+effort of the role from the [settings table](claude-profile.md#editable-settings),
+for example for Luna:
 
 ```sh
 SKILL_DIR=.claude/skills/lean-orchestrator
@@ -121,29 +124,20 @@ launcher returns at once and sends no notification. If a worker was detached
 anyway, wait for its `exit-status` file with one background `until` loop rather
 than checking by hand.
 
-The launcher creates `attempt-<n>/` and runs `codex exec` in its own process
-session, in the current directory or the one given by `--cd`, with `--json`, `--disable multi_agent` and `--disable multi_agent_v2`
-(no subagents), and `--sandbox workspace-write` by default. In the attempt
-directory it writes:
-
-| File | Content |
-| --- | --- |
-| `brief.md` | Copy of the brief used |
-| `process.json` | Command, working directory, PID, process group and start time, for identity checks |
-| `events.jsonl` | Codex's JSONL event stream (stdout only) |
-| `stderr.log` | Codex's standard error, kept out of the event stream |
-| `result.md` | The worker's final message |
-| `exit-status` | The worker's exit code, written atomically when it ends |
-| `settings.json` | Requested and observed model and effort, and token usage, from the Codex session log |
+The launcher runs the worker without subagents, in the current directory or the
+one given by `--cd`, with `--sandbox workspace-write` by default. In the
+attempt directory, `result.md` holds the worker's final message, `exit-status`
+its exit code, `settings.json` the confirmed model, effort and token usage,
+`events.jsonl` the event stream and `stderr.log` its standard error (details in
+the docstring of `codex_worker.py`).
 
 The launcher exits with the worker's own code (128 plus the signal number after
 a signal), so the notification is faithful. Its own codes are 124 at the time
 limit, 75 at a quota floor (Open Math OS, or every Codex account), 2 when a check before the start
 fails, and 126 or 127 when the Codex executable cannot run.
 
-For a Sol upgrade, use `--model gpt-6.1-sol --effort medium`; for an Astra
-research task, `--model gpt-6-astra --effort high`. For a read-only audit, add
-`--sandbox read-only`. Some setups instead run Codex in "yolo" mode;
+For a read-only audit, add `--sandbox read-only`. Some setups instead
+run Codex in "yolo" mode;
 the launcher's `--dangerously-bypass-approvals-and-sandbox` removes the sandbox
 and all approvals and is used only on the user's explicit choice, on a
 dedicated machine or checkout. If the sandbox blocks a needed Lean or Lake
@@ -151,31 +145,41 @@ operation, report the limitation rather than bypassing it silently.
 
 Give workers disjoint owned files. When more than one worker compiles at the
 same time and the project has no compile gate, give each compiling worker its
-own worktree, so that concurrent builds never share `.lake` outputs.
+own worktree, so that concurrent builds never share `.lake` outputs. Where the
+machine has the [build gate](remote-node.md#build-gate) `lean-build`, workers
+compile through it.
 Worktrees remain subject to any project rule limiting compilations, such as
 one compilation at a time for the whole project. Workers that do not compile
 can share the main checkout.
 
 **Worktree recipe.** A new Git worktree has no `.lake`, and a copy that changes
-file dates makes Lake rebuild everything, Mathlib included. Tested on macOS
-with APFS:
+file dates makes Lake rebuild everything, Mathlib included. On macOS with APFS:
 
 ```sh
 git worktree add -b wt-node12 ../wt-node12 HEAD
 cp -c -R -p .lake ../wt-node12/.lake
+[ -f .worktree-sources ] && grep -v -e '^#' -e '^$' .worktree-sources |
+  while IFS= read -r p; do mkdir -p "../wt-node12/$(dirname "$p")"; cp -c -R -p "$p" "../wt-node12/$p"; done
 (cd ../wt-node12 && lake build --no-build Project.Module)
 ```
+
+The second command clones the ignored sources a worker must read (the paper, a
+converted book), which a new worktree lacks: a Claude worker's file tools stay
+inside its worktree. The project lists them once, one path per line, in a
+committed `.worktree-sources`; `node_worker.sh worktree` reads the same file.
 
 `cp -c` clones the files without copying their data and `-p` keeps their
 dates; the last command exits with 0 when nothing needs rebuilding. Elsewhere,
 use the file system's equivalent, such as `cp -a --reflink=auto` on Linux, and
-check the same way. A lighter variant links `.lake/packages` to the main
-checkout's and rebuilds only the project's own modules; count that rebuild
-against the compilation caps. Launch the worker in its worktree with
+check the same way. Never link a worktree's `.lake` or `.lake/packages` to the
+main checkout's: each keeps its own (the profile's
+[local resources](claude-profile.md#local-resources)). Launch the worker in its worktree with
 `--cd ../wt-node12`; the task directory stays in the coordinator's checkout.
 
 By convention in this setup, the coordinator makes the integration commits:
-it reviews the diff, commits it on the worktree's branch, merges it with
+it reviews the diff, runs `scripts/merge_check.py` in the worktree (exit 1 on a
+probe command, `sorry` or axiom the worker added, or a name already declared
+elsewhere in the project), commits it on the worktree's branch, merges it with
 `git merge --no-ff`, recompiles, and removes the worktree and its branch once
 the node is sealed. Briefs tell workers not to commit; in the default
 `workspace-write` sandbox they could not anyway, since a worktree's Git data
@@ -190,71 +194,69 @@ that session can stop them. Keep the machine awake for the whole campaign with
 With several Codex accounts of your own, used within each provider's terms
 (the choice spreads work over each account's own limits and bypasses none),
 log each in under its own `CODEX_HOME`
-(`CODEX_HOME=~/.codex-work codex login`) and list them in
-`~/.config/lean-orchestrator/codex-accounts.json`, with each account's
-allowance relative to the others as `weight`:
+(`CODEX_HOME=~/.codex-work codex login`) and list them, each with its allowance
+relative to the others as `weight` and optional quota floors, in
+`~/.config/lean-orchestrator/codex-accounts.json`; the format and the selection
+rule are in the docstring of `codex_quota.py`. Without the file, the launcher
+uses the default `CODEX_HOME`.
 
-```json
-{"accounts": [{"name": "personal", "codex_home": "~/.codex-personal", "weight": 1},
-              {"name": "work", "codex_home": "~/.codex-work", "weight": 2}],
- "floor_percent": {"five-hour": 5, "weekly": 10}}
-```
+With the file, every launch without `--provider` reads all accounts and runs the
+worker under the chosen one: `--account auto`, the default, picks the eligible
+account with the most weighted headroom above its floors; `--account NAME` uses
+that account if it is eligible.
 
-Then every launch without `--provider` reads all accounts first and runs the
-worker under the chosen account's `CODEX_HOME`. With `--account auto`, the
-default, it chooses, among the accounts with no server block and every window
-at or above its floor, the largest weight × (smallest headroom above a floor,
-in percentage points), ties going to the earlier weekly reset; `--account
-NAME` uses that account if it qualifies. When none qualifies the launcher
-exits with 75 and launches nothing. A `--resume` runs under the account whose
-`sessions/` folder holds the session, since a session cannot move between
-accounts, and exits with 75 if that account is below a floor. `settings.json`
-records the account and its reading under `codex_account`. Without the file,
-the launcher uses the default `CODEX_HOME`, as before.
+- Exit 75: no account qualifies, and nothing was launched; apply the profile's
+  [quota reserves](claude-profile.md#quota-reserves).
+- Exit 2 with each account's error: no account could be read (the Codex CLI
+  missing or changed, a login lost). Fix that; it is not a quota floor.
+- A `--resume` runs under the account that holds the session, since a session
+  cannot move between accounts, and exits with 75 if that account is below a
+  floor.
 
+`settings.json` records the account and its reading under `codex_account`.
 The accounts' folders keep their own `config.toml`, MCP servers and
-`AGENTS.md`; keeping them without either makes the accounts behave alike.
+`AGENTS.md`; keep them alike so that the accounts behave alike.
 `codex_quota.py --all` reads every account; `--choose` also prints the one a
 launch would use.
 
 ## Use Open Math OS models
 
 `--provider openmathos` routes the worker's model calls to Open Math OS
-(`https://os.openmathmodel.org/v1`, Responses API) instead of the logged-in
-OpenAI account. The launcher defines the provider on the command line, so the
-user's `config.toml` is unchanged and `--ignore-user-config` still applies.
-Everything else is identical: attempt directory, sandbox, notification,
-cancellation and the confirmed model and effort in `settings.json`, which also
-records the requested provider.
+(`https://os.openmathmodel.org/v1`) instead of the logged-in OpenAI account,
+without changing the user's `config.toml`; `--ignore-user-config` still
+applies. Everything else is identical: attempt directory, sandbox,
+notification, cancellation and the confirmed model and effort in
+`settings.json`, which also records the requested provider.
 
 - The user creates a **Model API** key (`nuc_ak_…`) in their Open Math OS
   account and stores it in the macOS Keychain under the service name
   `OPENMATHOS_API_KEY` (`security add-generic-password -a "$USER" -s
   OPENMATHOS_API_KEY -w`, which prompts for it), or exports it under that name.
-  The launcher uses the environment variable when set, otherwise the Keychain
-  item, and passes the key only to the worker's environment; it refuses to
-  start when neither exists. Never ask for the key in chat, write it to a file
-  or pass it on a command line.
+  The launcher passes the key only to the worker's environment and refuses to
+  start without it. Never ask for the key in chat, write it to a file
+  or pass it on a command line. The one file is on a worker node, whose
+  Keychain SSH cannot open: the user writes both Open Math OS keys to a
+  mode-600 file there, which `node_worker.sh` loads for Open Math OS runs only
+  ([worker node guide](remote-node.md#prepare-the-node-once)).
 - Model identifiers have the form `vendor/model`, such as
-  `moonshotai/kimi-k3.1-pro`, the profile's routine default; the current list
-  is at `https://os.openmathmodel.org/v1/models` with the key. Efforts are
-  model-specific: Kimi accepts `low`, `high` and `max` only. Request
-  an effort the model supports, and report a mismatch in `settings.json`.
+  `moonshotai/kimi-k3.1-pro`; the current list is at
+  `https://os.openmathmodel.org/v1/models` with the key. Efforts are
+  model-specific (Kimi: `low`, `high`, `max`): request an effort the model
+  supports, and report a mismatch in `settings.json`.
 - Model calls count against the user's Open Math OS team quota, not the Codex
   or Claude subscriptions. `codex_quota.py` does not read it.
-- **Quota floor.** The launcher reads that quota with the bundled
-  `openmathos_quota.py` before starting, and every `--quota-poll` minutes (5)
-  while the worker runs. It launches nothing, or stops the worker and its
-  builds as `cancel` does, when less than 5% of the team's weekly quota remains,
-  or when the quota cannot be read (at launch, or three readings in a row
-  while running; `--quota-poll` must be positive). It then exits with 75 and records the readings and the
-  reason under `openmathos_quota` in `settings.json`. The reading needs the
+- **Quota floor.** The launcher reads that quota before starting and while the
+  worker runs (mechanics in the docstring of `codex_worker.py`). It needs the
   Platform key `OPENMATHOS_PLATFORM_KEY`, in the environment or the Keychain:
-  without it no Open Math OS worker starts. Lower the floor with
-  `--floor-percent` only on the user's instruction. A worker stopped at the
-  floor keeps its worktree; resume its session once the quota is back above
-  the floor, or move the task to Luna as the profile's
-  [quota reserves](claude-profile.md#quota-reserves) say.
+  without it no Open Math OS worker starts. The launcher keeps that key for its
+  own readings and never passes it to the worker. Below the floor (5% of the
+  team's weekly quota) or when the quota cannot be read, it exits with 75: a
+  refused launch reports the reason on stdout and creates no attempt, and a
+  stopped worker records the reason under `openmathos_quota` in its
+  `settings.json`. Lower the floor with `--floor-percent` only on the user's
+  instruction. A worker stopped at the floor keeps its worktree; resume its
+  session once the quota is back above the floor, or move the task to Luna as
+  the profile's [quota reserves](claude-profile.md#quota-reserves) say.
 - Claude Code's auto mode may refuse the first launch, since it sends project
   material to a new provider. Do not work around a refusal: ask the user to
   allow the launch, for instance with a project rule in
@@ -264,13 +266,14 @@ records the requested provider.
 ```sh
 python3 -I "$SKILL_DIR/scripts/codex_worker.py" launch \
   --task-dir .orchestration/omm-node12 --provider openmathos \
-  --model moonshotai/kimi-k3.1-pro --effort high --max-minutes 45
+  --model moonshotai/kimi-k3.1-pro --effort high
 ```
 
-`--max-minutes` stops the worker and its builds when the limit is reached, as
-`cancel` does, and the launcher then exits with 124 and records
-`time_limit_reached` in `settings.json`. The profile requires it for every Kimi
-attempt, since Kimi can loop on a no-op; it is available for any worker.
+With `--provider openmathos` the launcher stops the worker and its builds at 45
+minutes by default (`--max-minutes` sets another limit for any worker, `0`
+none), then exits with 124 and records `time_limit_reached` in `settings.json`;
+the profile says when a timeout that left compiled work is resumed rather than
+counted as a failed attempt.
 
 A 401 response naming `nuc_ak_` means the key is missing, invalid or not a
 Model API key, and a 429 or other refusal means the quota or service is
@@ -288,10 +291,9 @@ python3 -I "$SKILL_DIR/scripts/codex_worker.py" status --task-dir .orchestration
 ```
 
 It reports `finished` with the exit code, `running` when the recorded process is
-still the same one (same command and start time), `interrupted` when there is
-no `exit-status` and the process is gone or its PID was reused, or `unverified`
-when the attempt cannot be tied to a live process, which calls for a check by
-hand. An interrupted
+still the same one, `interrupted` when there is no `exit-status` and the
+process is gone, or `unverified` when the attempt cannot be tied to a live
+process, which calls for a check by hand. An interrupted
 attempt is unfinished: continue from a handoff brief in a new attempt.
 `tail` on `events.jsonl` shows live progress when needed.
 
@@ -299,10 +301,8 @@ The session id is the `thread_id` of the first event in `events.jsonl`. To give
 the same worker a follow-up, such as the output of a coordinator-run check or a
 revised brief, write it to a file and launch a new attempt with
 `--resume <SESSION_ID> --brief <file>` and the same model, at the effort the
-profile sets for that follow-up (`low` for a well-located repair by an Open
-Math OS worker, the original effort otherwise). The
-launcher then runs `codex exec resume`, which accepts no `--sandbox` option: it
-passes the sandbox as `-c sandbox_mode=...` instead. For a mid-task message to
+[settings table](claude-profile.md#editable-settings) gives a follow-up (the
+original effort otherwise). For a mid-task message to
 a running session, `codex queue --thread <SESSION_ID> --message '...'` may be
 available; verify it with the installed client before relying on it.
 
@@ -312,16 +312,14 @@ Check the exit code, the final message in `result.md`, and whether the
 requested result was actually produced. A zero exit code or a success message
 does not replace review of the diff and Lean checks: review every diff and run
 the target checks before integration. A worker usually cannot tell which
-model and effort it ran with, and `events.jsonl` does not record them: the
-launcher reads them from the Codex session log (under the account's
-`CODEX_HOME`, by default `~/.codex/sessions/`) when the attempt ends, writes them to `settings.json` in the
-attempt directory with the token usage, and flags a mismatch with the
-requested model or effort. For a resumed session it reads only the part of the
-log this attempt wrote, so a resume at another effort is not a mismatch. The usage is the Codex session's total when the
-attempt ended, also after a cancellation; a resumed session keeps counting, so
-an attempt's own usage is the difference with the attempt it resumed. Missing values remain
-unknown. Add these confirmed settings to the coordinator's
-[one-line record](claude-profile.md#settings-report) of the attempt, noting any
+model and effort it ran with: read them in the attempt's `settings.json`, which
+the launcher fills from the Codex session log with the token usage and where it
+flags a mismatch with the requested model or effort. The usage is the Codex
+session's total when the attempt ended, also after a cancellation; a resumed
+session keeps counting, so an attempt's own usage is the difference with the
+attempt it resumed. Missing values remain unknown. Add these confirmed settings
+to the attempt's line in its task row (the profile's
+[settings report](claude-profile.md#settings-report)), noting any
 mismatch with the launch, for the coordinator's next report to the user. Then release the task's
 slots and file ownership.
 
@@ -332,12 +330,10 @@ SKILL_DIR=.claude/skills/lean-orchestrator
 python3 -I "$SKILL_DIR/scripts/codex_worker.py" cancel --task-dir .orchestration/luna-node12
 ```
 
-It checks the process identity first, then sends `TERM` to the worker's
-process group and to every descendant, including builds that a tool started in
-their own session, then `KILL` after a grace period. It exits with 0 only when
-none of those processes remain, with 2 and the list of survivors otherwise, and
-with 3, signalling nothing, when the attempt is `unverified`: no process
-record, or a live process that is not provably the recorded one. Release compilation slots and files only after exit 0;
+It stops the worker and every descendant, including its builds, after checking
+the process identity. It exits with 0 only when none of those processes remain,
+with 2 and the list of survivors otherwise, and with 3, signalling nothing,
+when the attempt is `unverified`. Release compilation slots and files only after exit 0;
 after 2 or 3, inspect the reported processes and ask the user before stopping
 anything not provably part of the attempt. If the launcher and
 the worker were both killed abruptly, descendants that left the worker's group
@@ -361,36 +357,24 @@ SKILL_DIR=.claude/skills/lean-orchestrator
 python3 -I "$SKILL_DIR/scripts/codex_quota.py" --json
 ```
 
-With an accounts file, use `--all` (or `--choose`) to read every account.
+With an accounts file, use `--all` (or `--choose`) to read every account. The
+script prints each window (five-hour, weekly) with used and remaining
+percentages, reset time and observation time; its docstring says how it reads
+them. When it reports `server_block` true, launch no Codex work, even if the
+reached limit does not obviously pay for the task. It
+needs a Codex CLI logged in with ChatGPT; an API-key login has no subscription
+windows. If the script fails, read the latest `rate_limits` event in the newest
+file under `~/.codex/sessions/`, whose event timestamp is the observation time
+and which is only as fresh as the last Codex session, or ask the user for
+`/status`.
 
-The script starts `codex app-server`, sends only `initialize`, `initialized`
-and `account/rateLimits/read` over JSON-RPC, and prints each limit's windows
-with used and remaining percentages, window duration, reset time in local time,
-and the observation time. It also reports `server_block`, true when the server
-refuses ordinary usage (`ordinaryUsageAllowed` false), a spend control is
-reached, or a rate limit is reported as reached on any limit of the account;
-the coordinator then launches no Codex work, even if the reached limit does
-not obviously pay for the task. It never starts a thread or
-turn, prints no authentication data, and never uses a rate-limit reset credit.
-It needs a Codex CLI logged in with ChatGPT; an API-key login has no
-subscription windows. `app-server` is marked experimental in the CLI: if the
-script fails, read the latest `rate_limits` event in the newest file under
-`~/.codex/sessions/`, whose event timestamp is the observation time and which
-is only as fresh as the last Codex session, or ask the user for `/status`.
-
-**Claude.** In the Claude desktop app, use its usage tool, which reports the
-plan's five-hour, weekly and model-specific windows with percent used and reset
-times. In a terminal session, the reading depends on the user's `/usage`: ask
-for it at check-ins, and report that the Claude reserves cannot be checked
-before each wave of launches in that setting.
-
-| Reported allowance | Meaning |
-| --- | --- |
-| Claude five-hour limit (`Current session`) | Shared five-hour subscription window |
-| Claude weekly, all models | Shared weekly subscription window |
-| Claude model-specific weekly windows | Further limits when they apply to Opus or Sonnet |
-| Codex window of 10080 minutes | Weekly window of the Codex account paying for Luna, Sol and Astra |
-| Codex window of 300 minutes, if reported | Five-hour window of that account |
+**Claude.** Run `claude -p /usage` with the account's configuration folder
+(`CLAUDE_CONFIG_DIR`; the default folder for the coordinator's own account): it
+runs no model and reports the five-hour window, the weekly window for all
+models and any model-specific weekly windows, with percent used and reset
+times. The Claude desktop app's usage view gives the same windows. Only if both
+fail, ask the user for `/usage` and report that the Claude reserves were not
+checked.
 
 Per-session cost, duration and token counters are not subscription-window
 readings. Record the observation time, window labels, percentages used, reset

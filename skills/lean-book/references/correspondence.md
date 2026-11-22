@@ -7,19 +7,20 @@ suitable existing metadata rather than imposing this exact layout.
 ## A record
 
 ```yaml
-id: author-3e-4.22
+id: author-2e-3.17
 kind: lemma
 source:
-  reference: author2021
-  edition: 3
-  item: "4.22"
+  reference: author2019
+  edition: 2
+  item: "3.17"
   printed_page: null      # fill from the source; never guess
   pdf_page: null
 parts: []                 # e.g. ["(i)", "(ii)"]; empty for one claim
+context: []               # optional: IDs of inherited definitions and conventions
 formalizations:
   - variant: printed
     decls:
-      - MyLib.Book.lemma_4_22
+      - MyLib.Book.lemma_3_17
     relation: unassessed # or {"(i)": equivalent, "(ii)": partial}
 human_review: {by: null, commit: null}
 note: >
@@ -32,7 +33,7 @@ This example is illustrative, not a completed audit.
 
 `decls` is a list of fully qualified names, including required bridges. Give a
 relation per part where needed, using the recorded part identifiers. A
-corrected formalization uses `variant: corrected` with `errata: C4-05` beside
+corrected formalization uses `variant: corrected` with `errata: C3-02` beside
 that variant, never `errata:` on the item. Keep a short explanation in `note`,
 including who set or confirmed each relation; campaign state belongs to the
 orchestrator.

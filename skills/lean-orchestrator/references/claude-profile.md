@@ -1,39 +1,98 @@
 # Claude coordinator profile
 
-The editable configuration of the Claude Code coordinator: roles, models,
-efforts, caps, campaign phases, escalation and quota rules. Read it when
-setting up or resuming a campaign. It is the single source of these defaults;
-the evidence behind them is summarized in the package's `TESTING.md` (not
-installed with the skills). Explicit user choices and stricter project, client
-or machine limits take precedence. Give workers only the settings their brief
-needs.
+The editable configuration of the Claude Code coordinator: the checklist, roles,
+models, efforts, caps, routes, escalation and quota rules. Read it at setup; at
+a resumption, reread the checklist, which the project's checklist hook prints,
+and the sections the next step needs. The campaign phases are in
+[campaign-phases.md](campaign-phases.md), read when each phase starts. This
+profile is the single source of these defaults; the evidence behind them is summarized in
+the package's `TESTING.md` (not installed with the skills). Explicit
+user choices and stricter project, client or machine limits take precedence.
+Give workers only the settings their brief needs.
+
+## Checklist
+
+Five steps, each detailed in its section. The plan holds one row per task,
+`node | state | worker/worktree/run | evidence or blocker | next action`;
+coverage stays in the report or catalog, linked by node. Times in the plan come
+from `date`, never from memory.
+
+1. **Scope** (setup or resumption). The session runs from the Lean project's
+   root (where `lakefile` and `lean-toolchain` are); otherwise its checklist
+   hook and agent definitions are not loaded: say so and ask to restart it
+   there. At setup, read the project's `AGENTS.md`,
+   this profile and the plan; at a resumption, this list, the plan and the
+   sections the next step needs. State the authorizations relied on. At setup,
+   also choose the [routes](#routes) and record them in the plan, initialise the
+   project on each worker node the user has ([Local resources](#local-resources)),
+   do the [setup items](campaign-phases.md#at-setup), check that the
+   [checklist hook](#coordinator-context) is installed and prints this list, and
+   give the [settings report](#settings-report).
+2. **Prepare** (before the first proof launch): settle the shared interfaces;
+   have the key statements independently reviewed and read back blind; record
+   the user's approval; draft the Challenge when Comparator will be used; write
+   the freeze record outside the project and give the user its SHA-256
+   ([phases 1 to 4](campaign-phases.md#phases)).
+3. **Dispatch** (each wave and each launch). Run `scripts/wave_check.py` (with
+   `--accounts` when the project has its own Codex accounts file) and follow
+   its notes: nothing against a pool below its floor
+   ([Quota reserves](#quota-reserves)), and only up to the free compile places,
+   the overflow going to a worker node, then the VM. Dispatch only
+   dependency-ready work, on the chosen routes. Before each launch, write the
+   task's row. One background command per worker, with the model and effort
+   explicit ([Apply the settings](#apply-the-settings)). Kimi stops at 45
+   minutes, the launcher's default with `--provider openmathos`; a longer
+   `--max-minutes` goes in the row with its reason. The launchers append the
+   standard rules to every brief (owned files, proof-text holes, the
+   two-approach stop, the final message; for the VM, isolation, interim
+   `handoff/` copies, cleanup and the final print): write only the
+   task-specific part.
+4. **Integrate** (each return). Read the exit code (124: judge the timeout,
+   [Escalation](#escalation); 75, 7 or 4: that pool is closed), compare the
+   diff with `result.md`, check `settings.json` for a model or effort mismatch,
+   and update the row at once. A seal needs recompilation,
+   `freeze_check.py check --axioms <declarations>` with the node's declarations
+   and an independent re-audit ([phase 5](campaign-phases.md#phases)). A
+   decisive failed route goes into the node's note at once.
+5. **Close or hand off** (each milestone, and at the end). Run
+   `scripts/wave_check.py --plan <plan>` and record in the plan the work in
+   flight it lists; reconcile every in-scope result and every unfinished or
+   unintegrated task; record the blockers and the next action; give the
+   settings report. At the end, write the
+   [close note](campaign-phases.md#close-note). When publication is planned,
+   install `lean-publication`'s pre-push hook, which runs the publication scan
+   on every push and refuses it on a finding; before Palomar intake, run
+   `scripts/publication_scan.py --ref <intake commit>`.
 
 ## Editable settings
 
 | Role | Route | Model | Effort |
 | --- | --- | --- | --- |
-| Coordinator | Claude Code session | `claude-opus-5-5` | `xhigh`; `high` allowed in phase 5 (see [Coordinator effort](#coordinator-effort)) |
-| Audits, read-backs, coverage, documentation drafts; cleanup, repair and blueprint (one editor at a time) | Native subagent | `sonnet` | agent default |
+| Coordinator | Claude Code session | `claude-opus-5-5` | `xhigh`; `high` allowed in phase 5 (see [Coordinator effort](campaign-phases.md#coordinator-effort)) |
+| Audits and read-backs of Kimi's output, of key statements and of new definitions; coverage, documentation drafts; cleanup, repair and blueprint (one editor at a time) | Native subagent | `sonnet` | agent default |
+| Seal re-audits and blind read-backs of routine Claude or GPT output, where Open Math OS is authorized | `codex_worker.py --provider openmathos --sandbox read-only` | `moonshotai/kimi-k3.1-pro` | `high` |
 | Long Claude task (a batch of audits, cleanup, blueprint, documentation), where the user authorized it | A background Claude worker launcher, not included (see [Claude workers](#claude-workers)) | `sonnet` | agent default |
-| Routine Lean, local (default where Open Math OS is authorized) | `codex_worker.py --provider openmathos --max-minutes 45` | `moonshotai/kimi-k3.1-pro` | `high`; `low` for a resumed repair |
+| Routine Lean, local (default where Open Math OS is authorized) | `codex_worker.py --provider openmathos` (45-minute limit by default) | `moonshotai/kimi-k3.1-pro` | `high`; `low` for a resumed repair |
 | Routine Lean, local (fallback) | `codex_worker.py` | `gpt-6-luna` | `xhigh` |
-| Hard node or shared blocker; second audit of main results; audit fallback | `codex_worker.py` (read-only sandbox for audits) | `gpt-6.1-sol` | `medium` |
-| Lean on the Open Math OS VM, where the user authorized that channel | `vm_worker.py` ([unofficial](openmathos-vm.md)) | `moonshotai/kimi-k3.1-pro` | `high`; `low` for a repair |
-| Optional research before the campaign | `codex_worker.py`, then an Opus subagent audits it | `gpt-6-astra`, then `opus` | `high` |
+| Hard node or shared blocker; second audit of main results; audit fallback | `codex_worker.py` (read-only sandbox for audits) | `gpt-6.2-sol` | `medium` |
+| Lean on the Open Math OS VM, where the user authorized that channel | `vm_worker.py` | `moonshotai/kimi-k3.1-pro` | `high`; `low` for a repair |
+| Optional research before the campaign | `codex_worker.py`, then an Opus subagent audits it | `gpt-6.2-astra`, then `opus` | `high` |
 
-| Cap (four-core machine, 24 GB) | Default |
+| Cap (four-core machine, 32 GB) | Default |
 | --- | ---: |
-| Processes compiling or elaborating Lean at once, any agent, including auditors' probes, an open editor's Lean server and each document open in Lean Beam | 4, of which 1 heavy (a full build or a build of unknown cost) |
-| Codex workers (Kimi through Codex, Luna, Sol, Astra) | 3, of which at most 2 Sol |
-| Native Sonnet or Opus subagents | 4, at most 1 editing project files |
+| Processes compiling or elaborating Lean at once on the machine, across campaigns and agents, including auditors' probes, an open editor's Lean server and each document open in Lean Beam | 4, of which 1 heavy (a full build or a build of unknown cost) |
+| Workers that compile Lean on the machine, across campaigns: Codex workers outside the read-only sandbox, and Claude workers granted Bash | 5 |
+| Codex workers of one campaign (Kimi through Codex, Luna, Sol, Astra) | 4, of which at most 3 Sol |
+| Native Sonnet or Opus subagents of one campaign | 4, at most 1 editing project files |
 | Open Math OS VM workers, across all of the user's campaigns | 4 (`vm_worker.py` refuses a fifth, exit 9) |
 
 These are ceilings, not targets: launch only useful independent work; a small
 task stays with the coordinator. Claude workers obey their launcher's own
-ceilings and count toward the compilation cap when they compile. On a
-many-core server, start from about a third of the cores for heavy builds and up
-to 8 Codex workers, then adjust after observation. State the effective
-settings at setup.
+ceilings and count toward the compilation cap when they compile. Campaigns
+running side by side share the machine caps (see
+[Local resources](#local-resources)). On a many-core server, start from about a
+third of the cores for heavy builds and up to 8 Codex workers, then adjust
+after observation. State the effective settings at setup.
 
 ## Apply the settings
 
@@ -53,7 +112,9 @@ Apply the model and effort explicitly at every launch:
 
 - **Native subagents:** the Agent tool with `model: "sonnet"` (or `"opus"`),
   or the definitions in [`../assets/agents/`](../assets/agents/) copied to the
-  project's `.claude/agents/`. They do not launch further agents.
+  project's `.claude/agents/`: `lean-auditor` for audits and seal re-audits,
+  `lean-readback` for blind read-backs, `lean-sonnet-worker` for cleanup and
+  repair. They do not launch further agents.
 - **Codex workers** (Kimi, Luna, Sol, Astra): the [Codex worker guide](codex-worker.md),
   one background launch of `scripts/codex_worker.py` per attempt, never
   detached with `&` or `nohup`.
@@ -61,48 +122,50 @@ Apply the model and effort explicitly at every launch:
 
 Report an unavailable model or setting rather than substituting it silently.
 Kimi accepts only `low`, `high` and `max`. Never run a second coordinator.
+Two shell habits: never edit, stash or switch branches in a tree that a check
+or build is reading (queue the edits); never pipe a long command into `head`,
+which stops it by `SIGPIPE` (write its output to a file and read the file).
 
-### Coordinator effort
+## Routes
 
-The coordinator runs at `xhigh` for phases 1 to 4 (blueprint, dependency
-graph, key statements, freeze): it interprets the source and writes the
-statements and interfaces, where a mistake costs a versioned successor and the
-work built on it. Once the key statements are frozen, phase 5 may run at
-`high`: dispatching dependency-ready nodes, reviewing diffs and sealing are
-short turns, and every seal is still checked by recompilation, axioms,
-`freeze_check.py` and an independent re-audit. Return to `xhigh` to arbitrate a
-blocker, diagnose a node after the escalation checkpoint, write or revise a
-statement (a new key statement or a versioned successor), and for phase 8.
-
-The coordinator cannot change its own effort: it proposes the switch in its
-settings report, and the user applies it with the client's effort control or by
-resuming the session with `--effort high` or `--effort xhigh`. Record the
-effort of each stretch in the plan, so that the token ledger, which counts
-tokens per effort, shows what `high` saved.
-
-## Assign the roles
+Choose the routes once, at setup, and record them in the plan: the routine
+worker, the escalation route, the independent reviewers, and where compilation
+runs. Change a route only on a concrete trigger: a pool below its floor or
+unreadable (the launchers enforce the floors), a refusal, the
+[escalation](#escalation) ladder, an observed performance problem, or the
+user's decision. A single task sent elsewhere for a reason gets that reason in
+its row. The quota condition written into the routes below (Claude batches to
+the worker account with more room) is part of them; beyond it, available quota
+alone is no reason to switch.
 
 **Routine nodes** (bounded proofs of dependency-ready nodes, Mathlib searches,
 repairs, mechanical preparation) go to Kimi at `high` through Codex where the
-user's Open Math OS authorization covers the project and the material.
-Launch every Kimi attempt with `--max-minutes 45`: it can loop on a no-op, and
-exit 124 is a failed attempt. Fall back to Luna at `xhigh` when Open Math OS is
-not authorized, refuses requests or is below its floor, and for a node on which
-two Kimi attempts failed.
+user's Open Math OS authorization covers the project and the material, and to
+Luna at `xhigh` otherwise. A refusal moves only that task: the next wave tries
+Kimi again; only repeated refusals switch the routine route to Luna, until the
+next settings report.
 
-**The VM** takes a self-contained node when local compilation is saturated,
-when a node needs many builds, or for a hard node when the Codex quota is
-short. Packaging has a cost: use it for nodes worth packaging. Keep audits,
-small repairs and nodes whose dependencies are not yet sealed on the local
-machine.
+**Routine statements** (a match to Mathlib or a standard lemma, with no new
+definition) may be drafted by Kimi through Codex. Each draft then gets a blind
+read-back and an independent review by a Claude reviewer before the freeze.
+The coordinator keeps new definitions, main theorems and corrected statements.
 
-**Upgrade to Sol** within the Sol cap: from the start for a node marked hard,
-after the [escalation checkpoint](#bounded-escalation-checkpoint), when a
-shared lemma blocks several tasks, or when a routine attempt shows a real
-mathematical obstruction. Relaunch the task on Sol from a handoff brief; the
-Sol attempt takes the routine worker's slot and returns it when done. Kimi on
-the VM at `high` is an alternative for a hard node; do not raise Kimi to `max`,
-which is not an escalation.
+**Hard nodes** (marked at phase 2) go to Sol at `medium` from the start, within
+the Sol cap. When every Sol slot is busy, a hard node waits for one, or goes to
+a Claude worker (Opus) where the user authorized them; not to the VM, whose
+runs on hard nodes came back partial and were finished by Sol. Never raise Kimi
+to `max`, which is not an escalation. A Sol attempt takes the routine worker's
+slot and returns it when done. A hard node whose predecessors are not yet
+proved can still start, as a conditional theorem
+([phase 5](campaign-phases.md#phases)).
+
+**Where compilation runs:** this machine, up to its caps; then each worker node
+the project is initialised on, for dependency-ready work
+([Local resources](#local-resources)); then the VM, only for a short,
+self-contained task (one node, a few minutes of model time): a VM run pays for
+its whole context at every call, so a long task spends a large share of the
+team's week. Packaging for the VM has a cost too. Audits, small repairs and
+nodes whose dependencies are not yet sealed stay on this machine.
 
 **Repair** of a routine worker's output goes first to the same worker: resume
 its session once with the compiler output (`--resume`, see
@@ -112,14 +175,24 @@ specified, a Sonnet cleans it up. A Sonnet that repaired a proof does not audit
 it.
 
 **Audits.** Every audit is done by a reviewer that authored neither the
-declaration nor its proof: a Sonnet subagent or Claude worker. The main
-results also get one read-only Sol audit at the key-statement phase, so that
-another model family checks what the Claude coordinator wrote. Audits are
-read-only for maintained files; they may elaborate statements and query axioms
-through temporary probes or, when the brief grants them, the Lean Beam tools. A change of provider or account does not make an
-author's review independent. If no Claude reviewer is available, use the Sol
-audit fallback within the user's authorization; if no independent reviewer is
-available, dependent work stays pending.
+declaration nor its proof. Where Open Math OS is authorized, the seal
+re-audits and blind read-backs of routine output written by Claude or GPT go to
+Kimi through Codex, in the read-only sandbox: another model family, off the
+coordinator's account. Claude reviewers (a Sonnet subagent or a Claude worker)
+keep the audits of Kimi's own output, of key statements and new definitions,
+and the decisive audits before the user's approvals. The main results also get
+one read-only Sol audit at the key-statement phase, so that another model
+family checks what the Claude coordinator wrote. Audits are read-only for
+maintained files; they may elaborate statements and query axioms through
+temporary probes or, when the brief grants them, the Lean Beam tools.
+Independence is by model family: all Claude models form one family, all GPT
+models another, Kimi a third. A change of provider, account or model within a
+family does not make an author's review independent, and a proof written by
+several families (started by Kimi, finished by Opus) needs a reviewer from none
+of them. Each seal's row records the author families and the reviewer's family,
+so that a same-family seal shows at sealing time. If no Claude reviewer is
+available, use the Sol audit fallback within the user's authorization; if no
+independent reviewer is available, dependent work stays pending.
 
 **The coordinator** keeps source interpretation, the dependency graph, shared
 interfaces, integration decisions and the user dialogue. It does not routinely
@@ -137,171 +210,61 @@ blueprint, documentation. Run such workers only on Claude accounts you hold,
 within their terms. Read-only tasks get read-only tools; editing tasks get a
 worktree, their own files and only the build commands the brief pre-grants.
 Short tasks stay native subagents: they are cheaper to brief and report
-directly. Worker usage is not counted by the [token ledger](#token-ledger);
-note their attempts in the plan. Without such a launcher, these tasks go to
-native subagents.
+directly. When the coordinator's account has less weekly room than a worker
+account, send batches of audits, read-backs or cleanup to that account rather
+than to native subagents, which draw on the coordinator's account.
+`claude -p /usage` gives the coordinator's own reading
+([Quota reserves](#quota-reserves)). Record each attempt in its task's row.
+Without such a launcher, these tasks go to native subagents.
 
-## Campaign phases
+`scripts/wave_check.py` and `scripts/token_ledger.py` also read a launcher
+installed as `~/.claude/skills/claude-workers/scripts/claude_worker.py`
+whose `state` command prints its accounts' readings as JSON, and the
+`outcome.json` it writes in each attempt folder; without one, they skip
+Claude workers.
 
-Reuse the project's existing equivalent records instead of creating parallel
-ones.
+**API pools.** Where the user authorized them, a launcher may fall back to an
+API pool when no worker account can take the task (blocked, at its ceiling,
+below its quota floor): a Claude API key billed per token, within a monthly
+budget the launcher enforces. Use it only for a task that cannot wait: a batch
+that an account will take after its window resets is not worth paying for. A
+worker on an API pool is the same Claude model as one on an account: it adds
+capacity, not an independent reviewer.
 
-**At setup:**
+## Escalation
 
-- Ask the author once whether the paper is published in a journal, on arXiv
-  only or submitted, or not distributed, and record it in the plan and the
-  formalization report; for a published paper, also ask for the reference,
-  DOI and PDF of the published version. If the user asked for no questions,
-  record the status as unknown and use `MANUSCRIPT_CORRECTIONS.md` at phase 8.
-- List the local tools once with
-  `python3 -I <SKILL_DIR>/scripts/tool_probe.py --markdown`, from the project
-  directory, and record the table in the plan. Call tools that are installed
-  but not on `PATH` by absolute path, in commands and briefs. A quick
-  numerical check (PARI/GP, Mathematica, Python, nauty's `geng`) before a Lean
-  attempt at a suspected counterexample is triage, not evidence. Never install
-  a tool or change the user's shell configuration; suggest an install with the
-  reason.
-- If the tool list shows `lean-beam` and this session has its MCP tools
-  (`mcp__lean-beam__…`), the coordinator may use them and grant them in the
-  briefs of native subagents, which share its Beam server; background workers
-  do not use Beam. Record this in the plan and add `.beam/` to the project's
-  `.gitignore`. Before a heavy build or `freeze_check.py` on that checkout,
-  call `lean_drop_workspace`, which also ends the subagents' probes, and
-  confirm that its Lean processes have exited.
-- Register the session for the [token ledger](#token-ledger).
+One ladder for a node that resists:
 
-**Phases:**
+1. **Timeout.** Judge a timeout (exit 124) before counting it. If the attempt
+   left new work that compiles toward its target, in its owned modules or its
+   scratch files (its compiler output in `events.jsonl`, or a targeted check),
+   resume its session once with the same cap
+   ([Wait and follow up](codex-worker.md#wait-and-follow-up)); the resume
+   belongs to the same attempt. An attempt that compiled nothing new, repeated
+   the same edit or command, or timed out again after its resume is a failed
+   attempt.
+2. **A failed attempt.** After two materially different unsuccessful
+   approaches to the same obligation (minor tactic variations do not count),
+   the worker stops and returns a diagnosis: mathematical obstruction,
+   unsuitable shared interface, or elaboration problem, with the target,
+   approaches tried, reusable progress and compiler evidence. The coordinator
+   decides from it. A real mathematical obstruction, or a shared lemma blocking
+   several tasks, goes to Sol at `medium` after a focused coordinator analysis,
+   relaunched from a handoff brief (when every Sol slot is busy, as for hard
+   nodes). Any other failure gets a second Kimi attempt; after two failed
+   Kimi attempts on a node, it goes to Luna at `xhigh`, or to a Sonnet for a
+   local, well-specified fix. The coordinator may instead revise the strategy
+   or the interface, or request a performance diagnosis.
+3. **One bounded mission.** When Sol at `medium` makes no progress on a central
+   lemma with a plausible strategy, one Sol mission at `high` or `xhigh`
+   ([Exceptional effort](campaign-phases.md#exceptional-effort)).
+4. **Ask the user** ([Human arbitration](#human-arbitration)).
+5. **Sol at `max`**, only after that arbitration.
 
-1. **Research and blueprint**, by default when a first reading suggests a
-   hard node: an Astra worker looks for the most formalization-friendly proof,
-   an Opus subagent at `high` audits the findings, and a Sonnet writes a
-   blueprint. Raise questions about the sources before starting.
-2. **Dependency graph.** The coordinator builds the source dependency graph:
-   statements are nodes, implications are edges. Mark each node routine or
-   hard (a long or delicate argument, missing Mathlib API, or a route known to
-   fail). Hard nodes go to Sol from the start.
-3. **Key statements.** Write the main theorems and important propositions and
-   lemmas as exact final declarations. Have them audited by Sonnet reviewers
-   who did not write them, plus one Sol audit for the main results. For each
-   main result, obtain a **blind read-back**: a fresh
-   [`lean-readback`](../assets/agents/lean-readback.md) subagent states in
-   mathematical English what the Lean literally asserts, from the
-   `#check @Name` and `#print` of each project definition it rests on, taken
-   from a temporary probe or from Beam's `lean_run_at` at the end of a module
-   that only imports (an `open` shortens names),
-   transitively, without comments or docstrings and with the declaration's name
-   replaced by a neutral label; never the source, blueprint or audit. It helps
-   the user compare; it is not an audit. Present the declarations with their
-   read-backs for approval, record each approval in the project's manifest or
-   plan, and check that record before assigning dependent proofs. This is the
-   explicit exception to the skills' "no additional user approval" default.
-4. **Freeze.** Follow the project's existing freezing protocol if it has one.
-   Otherwise:
-   - Freeze only approved declarations that are still unproved, with a
-     registered `sorry` body; never replace an existing proof by `sorry`. Every
-     other `sorry`, axiom or placeholder stays forbidden. Frozen text is read
-     only, byte for byte.
-   - Right after approval and before any launch, run `freeze_check.py record
-     --out <record.json>` with `--holes <file>` for a file whose only permitted
-     changes are its registered holes, `--file <file>` for a file frozen whole,
-     `--decl <name>` for **every** statement of a frozen file, and
-     `--module <module>` for the modules declaring them. It records the
-     declarations' types and the definitions they rely on by value (`pp.all`),
-     the compiled dependency modules they reach, the Lake configuration and the
-     dependencies' sources.
-   - Keep the record outside every worktree and the project. Give the user the
-     SHA-256 that `record` prints.
-   - A hole is filled with proof text only: no command (`local instance`,
-     `notation`, `attribute`, `open` or `set_option` without `in`), and no
-     comment, string, raw string or `«…»` name left open. Helpers go in an
-     owned helper module, with `local` instances and notations. When several
-     nodes of one file are proved at once, give each its own helper module
-     already imported by that file.
-   - A Mathlib bump or any edit under `.lake/packages` makes `check` stop
-     before running Lake: it needs the user's approval and a new record.
-   - Put shared definitions in their own module; scaffold with targeted
-     Mathlib imports, not `import Mathlib`.
-5. **Prove node by node.** A node is dependency-ready when all its
-   predecessors are `PROVED`. A proved node is **sealed** and marked `PROVED`
-   only when: existing proofs are preserved; the export is recompiled;
-   `#print axioms` shows no `sorryAx` and no unauthorized axiom;
-   `freeze_check.py check <record> --root <tree>` passes and prints the
-   recorded SHA-256 (it rebuilds the frozen modules first, so count it as one
-   build); and an independent re-audit against the source passes. A result
-   resting on a frozen hole or an undischarged hypothesis is never `PROVED` and
-   unblocks nothing. When the re-audit finds a hypothesis of a frozen statement
-   that the proof does not use, leave the statement unchanged and report it with
-   its likely cause (the statement assumes what the source derives; the source
-   states a hypothesis Lean does not need; or the result holds without it).
-   Record a decisive failed route in the node's note in the plan when it
-   happens, not at the next milestone: the route, the exact target, the reason,
-   the path of retained evidence, and what would justify trying it again. Keep
-   it after the node is proved by another route, and give it to any later
-   worker on that node. A failed tactic does not show that a mathematical route
-   is impossible.
-6. **Check-ins.** The user answers questions, re-approves a rewritten
-   statement, or assigns a stronger model to a blocking lemma.
-7. **Cleanup**, by one Sonnet or Claude worker, then an independent audit:
-   - dead code: before removing a declaration, check the result inventory, its
-     public uses and the identities Comparator needs; remove automatically only
-     private fragments whose abandonment is established; report unused public
-     declarations; recompile consumers after each removal;
-   - elaboration: measure, apply `lean-elaboration`'s supported improvements,
-     measure again (delete the measured modules' outputs under `.lake/build`
-     first: Lake compares hashes, so `touch` does not force a rebuild);
-   - frozen and advertised statements stay unchanged.
-8. **Corrections to the paper.** Once coverage is reconciled, have each
-   difference classified as an error in the paper audited by a Sonnet that did
-   not record it (`lean-statement-audit`'s correction audit), keep the confirmed
-   ones, and draft: an erratum from
-   [`ERRATUM.tex`](../../lean-workflow/assets/ERRATUM.tex) for a journal
-   paper (locations in the published version, `latexmk -pdf`);
-   [`MANUSCRIPT_CORRECTIONS.md`](../../lean-workflow/assets/MANUSCRIPT_CORRECTIONS.md)
-   for a paper on arXiv only or submitted; nothing beyond
-   `MANUSCRIPT_RECOMMENDATIONS.md` for a paper not distributed. Close
-   `CITED_WORKS_ERRATA.md` the same way under the stricter checks for cited
-   works. With no error found, say so and create no file. These are drafts for
-   the user: never send them to a journal, an archive, a coauthor or a cited
-   work's authors.
-9. **Publication.** Hand the final tree and evidence to `lean-publication`.
+A representation or architecture problem blocking several tasks goes to the
+coordinator itself. Workers never launch their own replacements.
 
-If a frozen declaration turns out to be wrong, stop the affected branch, obtain
-the user's ruling, create a versioned successor, re-anchor the graph and
-invalidate dependent proof and audit status. Never repair a frozen statement in
-place. When the source itself is wrong, record it as an error in the paper for
-phase 8.
-
-## Bounded escalation checkpoint
-
-After two materially different unsuccessful approaches to the same obligation
-(minor tactic variations do not count), the worker stops and returns a
-diagnosis: mathematical obstruction, unsuitable shared interface, or
-elaboration problem, with the target, approaches tried, reusable progress and
-compiler evidence. The coordinator chooses: revise the strategy or interface,
-upgrade to Sol, assign a Sonnet, request a performance diagnosis, or run one
-exceptional mission. Workers never launch their own replacements.
-
-### Exceptional effort
-
-Diagnose before raising effort: missing dependencies, unfamiliar APIs, suspect
-statements and saturated compilation need investigation, not effort.
-
-| Situation | Next step |
-| --- | --- |
-| Difficult code with an identifiable strategy | Sol, `medium` |
-| Kimi at `high` stops on a mathematical obstruction | A focused coordinator analysis as a follow-up in the same session, then Sol |
-| Sol `medium` makes no progress on a central lemma with a plausible strategy | Sol `high` or `xhigh`, one bounded mission |
-| Representation or architecture blocking several tasks | The coordinator itself |
-| Identified reasoning limitation with a plausible gain | Sol `max`, after [human arbitration](#human-arbitration) |
-
-At most one exceptional mission runs at a time. Its brief defines the
-obligation, the deliverable and the return conditions (deliverable ready,
-prerequisite missing, avenues exhausted). Renew expensive work only for a
-materially new approach; useful progress is a validated lemma, a reproduced
-obstruction, a usable representation or a route ruled out for a precise
-reason.
-
-### Human arbitration
+## Human arbitration
 
 Ask the user for a concrete decision when:
 
@@ -317,98 +280,126 @@ Silence is not approval. If the user prohibited questions, record the blocker
 and keep dependent work pending. Keep one note per blocked obligation and read
 it after a resume or compaction.
 
+## Coordinator context
+
+Every step of the coordinator re-reads its whole context, so whatever enters
+it is paid for again at every later step. Keep the context small at the source,
+and let Claude Code compact it when it grows:
+
+- **Large reads in a subagent.** Give long reads (large files, logs,
+  transcripts, long diffs) to a subagent that returns what matters, instead of
+  reading them into the coordinator. A subagent also runs on the coordinator's
+  account, but it starts small and stops, while whatever enters the
+  coordinator's context is re-read at every later step.
+- **No polling.** Wait for worker notifications rather than checking on
+  running workers again and again.
+- **The plan as the resumption record.** Keep in the plan what a resumption
+  needs: the task rows, open nodes with their notes, blockers, the next step. A
+  compaction, a crash or a new session then loses nothing the plan names. After
+  a compaction or a resumption, reread the [checklist](#checklist) and the plan
+  before the next step, and follow the running workers its rows list with the
+  launcher's `wait` or `status`.
+- **The checklist hook.** So that this rereading does not depend on recall,
+  the project's `.claude/settings.json` runs `scripts/checklist_hook.py` as a
+  `SessionStart` hook on `startup|resume|compact|clear`, with the plan's path: Claude
+  Code adds the checklist and the path to the context. The script's docstring
+  gives the entry. Workers do not get it (`--restricted` ignores project
+  settings). A setup without the hook is a discrepancy for the settings
+  report.
+
 ## Settings report
 
-Keep one line per attempt in the plan: role, model and effort requested and
+Each task's row records its attempts: role, model and effort requested and
 confirmed (from `settings.json` for a Codex worker, from the launch otherwise),
 wall time, outcome, and whether it needed repair. Workers comment on their
 model or effort only when it visibly hindered the task.
 
-At setup, resumption and milestones, tell the user in a few lines: the active
-agents per role with confirmed settings, any discrepancy with this profile,
-the compilation load, and the latest quota readings or their absence. Apply
-adjustments this profile allows (a Sol upgrade, fewer workers under load) and
-say so; changes to its defaults are proposals for the user.
-
-## Token ledger
-
-At setup and at each resumption in a new Claude Code session, register the
-session:
-
-```sh
-SKILL_DIR=.claude/skills/lean-orchestrator
-python3 -I "$SKILL_DIR/scripts/token_ledger.py" register --project .
-```
-
-It reads the session id from `CLAUDE_CODE_SESSION_ID`; elsewhere pass
-`--session <id>`. Add `--end` when a session leaves the campaign. At milestones
-and at the close, `token_ledger.py report --project .` prints one row per agent,
-model and effort, in tokens (it reads the registered transcripts, the Codex
-workers' `settings.json` and the VM runs' `usage.json`; it calls no model).
-Tokens of different models are not comparable in cost.
-
-## Campaign retrospective
-
-At the close, or when handing over at a resource limit, write one short
-retrospective in the plan or report: models and efforts used, verified
-results, share of output needing repair per model, Sol upgrades and their
-outcome, compilation bottlenecks, the ledger table, and at most three
-recommendations for comparable work (observation, suggested adjustment,
-scope). Keep missing values unknown; do not infer a general model ranking from
-one campaign or launch anything just to write it. Recommendations never edit
-this profile by themselves.
-
-Give each recommendation what is needed to act on it later: the installed
-skill tag and any local override, the incident and the path of its retained
-evidence, the proposed change, and its disposition (proposed, adopted,
-deferred with its next evaluation step, or rejected). One reproducible
-correctness defect can justify a fix; routing or performance advice needs
-observations from comparable work. When a recommendation leads to a change of
-the installed skills, link that change here.
-
-A repair rate, if reported, counts each initial candidate with a known first
-review once: a repair is a correction needed to meet the original brief, not
-optional cleanup or a changed brief; repair rounds, attempts that produced no
-candidate, and candidates awaiting review are reported apart.
+At setup, resumption and milestones, tell the user in a few lines: the routes
+chosen and the active agents per role with confirmed settings, any discrepancy
+with this profile, the compilation load, and the latest quota readings or their
+absence. Also name the Claude account the coordinator runs on and the ones
+serving Claude workers, as the worker launcher reports them: any of these accounts may coordinate, and a plan line naming one is a record,
+not a rule. When API pools served workers, give their spending this month.
+Apply adjustments this profile allows (a Sol upgrade, fewer workers
+under load) and say so; changes to its defaults are proposals for the user.
 
 ## Local resources
 
-The local defaults target a four-core Mac with 24 GB of memory. Model
-inference is remote, so the limit is Lean compilation: a file importing
-Mathlib uses one core and often 1.5 to 3 GB. Get the Mathlib cache
-(`lake exe cache get`) before the campaign. Observe one representative build
-(`top -l 1 -s 0 | head -12`, `memory_pressure`, `sysctl vm.swapusage`) and
-adjust: propose four Codex workers if memory pressure stays normal while
-workers often wait for builds; drop to two if pressure turns to warning or
-swap keeps growing. Idle workers waiting for a build slot cost quota and add
-nothing. Use an existing compile gate when the project has one; never add a
-scheduling service.
+Compilation is the limit on this machine: model inference is remote, a file
+importing Mathlib uses one core and often 1.5 to 3 GB, and a routine Kimi
+worker spends up to about half its time in Lean commands. Before the campaign,
+give the project its built dependencies (below),
+[measure one representative build](campaign-phases.md#measuring-local-resources)
+and drop to three Codex workers, then two, if memory pressure turns to warning
+or swap keeps growing; with another campaign on the machine, repeat that
+observation before each wave. Idle workers waiting for a build slot cost quota
+and add nothing.
+
+**One `.lake` per project.** Every project and every worktree has its own
+`.lake`; never link one to another's. When another project on the same disk is
+pinned the same way (the same `lean-toolchain`, and the same entry for every
+package in `lake-manifest.json`), clone its `.lake/packages` instead of running
+`lake exe cache get`: on APFS,
+`cp -c -R -p ../<other project>/.lake/packages .lake/packages` (in the new
+project, after `mkdir -p .lake`) clones the files without copying their data
+and keeps their dates, so it takes seconds and no extra disk. Elsewhere use the
+file system's equivalent, such as `cp -a --reflink=auto` on Linux. Then
+`lake build --no-build Mathlib` must exit with 0, meaning nothing needs
+rebuilding. Clone only `.lake/packages`, never another project's
+`.lake/build`, and from a project whose packages carry no local change. When
+the pins differ, or the check fails, run `lake exe cache get`. A worktree of the
+same project clones the whole `.lake` the same way
+([worktree recipe](codex-worker.md#launch-with-the-bundled-launcher)).
+`du` counts clones at full size; `df` shows the real free space.
+
+The machine caps hold across campaigns, but each coordinator sees only its own
+workers: before each wave, `scripts/wave_check.py` counts the compiling workers
+and the Lean processes from every campaign; launch only up to what it reports
+free. Use an existing compile gate when the project has one; never add a
+scheduling service. A machine-wide [build gate](remote-node.md#build-gate),
+`lean-build`, is a semaphore: where it is installed, workers compile through it
+and it holds the compilation cap across campaigns.
+
+**Worker nodes are standing capacity.** A [worker node](remote-node.md) is
+another machine of the user's, reached over SSH, with its own caps measured
+there. At setup, initialise the project on each node the user has (the guide's
+`init`) and record it in the plan. Then send dependency-ready work that needs
+only the project there whenever local compilation is full or queued, before
+the VM. A node that cannot be reached is reported and skipped.
 
 ## Quota reserves
 
-Three pools pay: the Claude subscription (coordinator and native subagents;
+Four pools pay: the Claude subscription (coordinator and native subagents;
 Claude workers use their own accounts), the Codex subscriptions (Luna, Sol,
-Astra), and the Open Math OS team quota (Kimi through Codex and on the VM).
-Check readings at setup, before each wave of launches and at milestones.
+Astra), the Open Math OS team quota (Kimi through Codex and on the VM), and,
+where authorized, the Claude API pools of a Claude worker launcher,
+billed per token (Claude workers only, when no worker account can take them).
+Check readings at setup, before each wave of launches and at milestones:
+`scripts/wave_check.py` takes the Codex, Open Math OS and Claude-worker readings,
+and the API pools' budgets, in one command.
 
 | Pool | Reading | Floor: stop new work against the pool below |
 | --- | --- | --- |
 | Codex, per account | `scripts/codex_quota.py --all` | 5% of a five-hour window, 10% of the weekly window, enforced by `codex_worker.py` when an accounts file exists |
-| Claude | the desktop app's usage tool, or the user's `/usage` | 5% of the five-hour window, 10% of a weekly window |
+| Claude | `claude -p /usage`, run with the account's configuration folder (`CLAUDE_CONFIG_DIR`; the default folder for the coordinator's own account): no model call. Or the client's usage view | 5% of the five-hour window, 10% of a weekly window |
 | Open Math OS | `scripts/openmathos_quota.py` (needs `OPENMATHOS_PLATFORM_KEY`) | 5% of the weekly window, enforced by the launchers |
+| Claude API pools | The launcher's reading, or `scripts/wave_check.py` | Each pool's monthly budget, enforced by the launcher; the Console's spend limit is the hard stop |
 
 - **Several Codex accounts.** With the accounts file of the
   [Codex worker guide](codex-worker.md#choose-the-codex-account), the launcher
-  picks, at each launch, the account with the most headroom above its floors
-  weighted by its size, skips accounts that are blocked or below a floor, and
-  exits with 75 when none qualifies. A resumed session stays on its account.
-  Codex is short only when every account is.
+  picks the account with the most headroom at each launch and exits with 75
+  when none qualifies; a resumed session stays on its account. Codex is short
+  only when every account is.
 - An account reporting `server_block`: launch nothing on it, whatever the
   percentages. Apply only the windows an account actually reports.
 - Unknown reading: let in-flight work finish; launch a new wave against that
-  pool only after a reading (for Claude in a terminal, ask the user for
-  `/usage` and say the reserve was not checked). Open Math OS workers never
-  start without a reading.
+  pool only after a reading. For Claude, read it as above, and ask the user
+  only if that fails, saying the reserve was not checked. Open Math OS workers
+  never start without a reading.
+- Record each pool's next reset time in the plan with its reading. A pool that
+  blocked work is read again after its reset, even when no other wave is due.
+  Before a long Claude launch at `xhigh`, check that the five-hour window has
+  room for it.
 - Open Math OS launchers exit with 75 (`codex_worker.py`) or 7 and 4
   (`vm_worker.py`) at the floor or on an unreadable quota: launch nothing more
   on that pool until a reading is back above the floor. Lower the floor only
@@ -419,15 +410,17 @@ Check readings at setup, before each wave of launches and at milestones.
 
 When one pool is short:
 
-- **Codex** (every account below a floor or blocked): stop Luna and Sol; routine work continues on Open Math OS where
-  authorized; hard nodes go to Kimi on the VM, or to a Claude worker or Sonnet,
-  or wait.
+- **Codex** (every account below a floor or blocked): stop Luna and Sol;
+  routine work continues on Open Math OS where authorized; hard nodes go to
+  a Claude worker (Opus) where authorized, or wait.
 - **Open Math OS:** stop its workers; route routine work to Luna or leave it
   pending.
 - **Claude:** move non-coordinator Claude work to Claude workers where
-  authorized, otherwise stop non-audit Sonnet work and use the Sol audit
-  fallback; write a resumable handoff and stop before the floor rather than
-  losing the coordinator mid-integration.
+  authorized (the launcher sends them to the API pools, within their budgets,
+  when every worker account is short too), otherwise stop non-audit Sonnet work
+  and use the Sol audit fallback; write a resumable handoff and stop before the
+  floor rather than losing the coordinator mid-integration.
 
-Read quotas following [the quota procedure](codex-worker.md#read-subscription-quotas).
-Token counts and API spending are not subscription-window readings.
+Read quotas, and their fallbacks when a script fails, following
+[the quota procedure](codex-worker.md#read-subscription-quotas). Token counts
+and API spending are not subscription-window readings.

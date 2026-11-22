@@ -6,63 +6,44 @@ license: CC-BY-4.0
 
 # Review statements, coverage, and evidence
 
-Identify the exact exports, source version and locations, declared scope,
+Reviews and their records apply to main results, source-facing interfaces and
+milestones, never per helper; record them in the project's existing record or
+handoff, without a new manifest, ledger or form. Identify the exact exports, source version and locations, declared scope,
 relevant author rulings, and code revision. If a frozen manifest exists, verify
-its identity using the project's checker before reviewing. Do not create a
-manifest merely to conduct an audit. Keep the review read-only unless fixes were
-requested.
+its identity using the project's checker before reviewing. Keep the review
+read-only unless fixes were requested. Review main results and their required
+dependencies first, while retaining all other in-scope claims in the audit.
 
-Resolve routine choices and uncertainties from the source, project context, and
-prior decisions, reusing existing authorization. Ask only for essential missing
-information, decisions, or permission that block faithful completion; identify
-the exact blocker and continue independent authorized checks. If the user
-requests no questions, record and report the blocker, leave dependent work
-pending, and do not guess the mathematics or authorization.
-
-Review main results and their required dependencies first, while retaining all
-other in-scope claims in the audit.
+Work autonomously within existing authorization; ask only for an essential
+missing input, decision or permission, naming the blocker and continuing
+independent work; if questions are not allowed, record the blocker and leave
+dependent work pending, never guessing mathematics or permission.
 
 ## Early statement checkpoint
 
-Before moving from exploration to substantial proof work on a main source result,
-or using a source-facing mathematical interface for substantial dependent work,
-obtain a passing statement-fidelity review from a reviewer who did not author
-the declaration. This applies to a sustained single-worker proof as well as
-delegated work. Ordinary internal helpers need no separate checkpoint.
-
-Use one independent reviewer by default. Give them the source version and exact
-locations, the proposed Lean declaration, its relevant definitions, and any
-existing applicable review. They should reconstruct the source meaning first,
-then inspect the elaborated statement and its semantic dependencies using
-“Compare the mathematics” below. Reuse current elaboration evidence or perform a
-focused check, respecting the project's proof-hole rules. A passing review
-establishes statement fidelity, not completion of the target's proof.
-
-An unresolved source mismatch, ambiguity, or required characterization bridge
-prevents a pass for claims relying on it. Work to establish that bridge may
-proceed: independently review its own statement against the explicit source
-obligation, without assuming its conclusion, then prove it. This also applies
-when the bridge is itself a main result. Keep claims relying on the missing
-identification pending until the bridge is proved. Resolve actionable findings
-within existing authorization and return only affected parts for review.
-
-Scope this early review to statement fidelity; leave target-proof, paper-coverage,
-full-build, and Comparator checks at their existing milestones. Exploration
-resolves uncertainty about the statement, encoding, or feasible proof route;
-sustained implementation of the chosen route requires a pass. Searches and
-independent work can continue while review is pending. If independent review is
-unavailable, report that blocker once and keep affected work exploratory;
-self-review does not pass this checkpoint. Use the existing clarification policy
-for essential missing input.
-
-Batch closely related statements and review shared definitions once. Reuse a
-passing independent review when the source, elaborated statement, and semantic
-dependencies are unchanged. Recheck affected parts after a change to those
-inputs; proof-body-only changes follow the existing proof-correspondence rules.
-Record the source and declaration reviewed, reviewer, verdict, and any findings
-briefly in an existing project record or handoff. No new manifest, ledger, or
-per-helper form is required. Proceed after a pass without another user approval,
-unless the project already requires one.
+Before substantial proof work on a main source result, or substantial work
+depending on a source-facing interface (by one worker or delegated), the
+statement needs a passing fidelity review by one reviewer who did not author
+it; [self-review](#give-a-proportionate-verdict) does not pass. Exploration,
+searches and independent work go on meanwhile; sustained implementation of the
+chosen route waits. The reviewer receives the source version and exact
+locations, the declaration, its relevant definitions and any earlier review,
+reconstructs the source meaning first, then applies
+[Compare the mathematics](#compare-the-mathematics) to the elaborated statement
+(current elaboration evidence or a focused check, within the proof-hole rules).
+Batch related statements; review shared definitions once. A pass establishes
+fidelity, not the proof: proof, coverage, full-build and Comparator checks stay
+at their milestones, and work proceeds without further user approval or
+installation unless the project requires one. An unresolved mismatch,
+ambiguity or missing characterization bridge blocks a pass for the claims
+relying on it: the bridge, even a main result, is reviewed against its explicit
+source obligation without assuming its conclusion, then proved. Record the
+source and declaration, reviewer, verdict and findings briefly; resolve
+findings within existing authorization and resubmit only the affected parts;
+reuse a pass under [Reuse earlier evidence](#reuse-earlier-evidence). Without
+an independent reviewer, report it once and keep the work exploratory. In a
+book project (`lean-book`), the user's freeze of a statement is its review; an
+agent review is needed only when the user delegates it.
 
 ## Compare the mathematics
 
@@ -97,8 +78,7 @@ premises have become jointly contradictory. A witness must satisfy all premises;
 a counterexample must also refute the exact conclusion. A short proof or proof
 by contradiction alone is not evidence of vacuity. Compare any finding with the
 source and report source contradictions without arbitrarily changing the target.
-Failure to find a counterexample does not certify fidelity; no per-helper check
-is required.
+Failure to find a counterexample does not certify fidelity.
 
 A theorem proved from an extra estimate is useful as a helper. To certify the
 source result, find the proof that supplies that estimate and exports the exact
@@ -112,16 +92,14 @@ Keep an isolated theorem review scoped to that theorem and its relevant
 dependencies. For a broader paper review, initially inventory every theorem,
 proposition, lemma, corollary, and substantive claim in the declared scope,
 including claims in remarks, independently of the implementation; reuse an
-already checked inventory when its source and scope are unchanged. Use the
-existing coverage record or `FORMALIZATION_REPORT.md` and check entries against
-exact proved declarations or verified specializations of more general ones.
-Do not count conditional helpers, unproved bridges, or similar-looking theorems
-as complete.
-
-At intermediate milestones, review changed results and affected dependencies,
-preserving individually valid entries. Repeat the whole-scope omission scan
-when the source or declared scope changes and before claiming whole-paper
-completion.
+already checked inventory when its source and scope are unchanged. Check the
+entries of the coverage record or `FORMALIZATION_REPORT.md` against exact
+proved declarations or verified specializations of more general ones; never
+count conditional helpers, unproved bridges, or similar-looking theorems as
+complete. At intermediate milestones, review changed results and affected
+dependencies, preserving individually valid entries. Repeat the whole-scope
+omission scan when the source or declared scope changes and before claiming
+whole-paper completion.
 
 Check that substantive differences are recorded but routine Lean details are
 not. An alternative proof may verify the result without checking the paper's
@@ -134,72 +112,23 @@ but correctness issues that affect coverage also belong in the report.
 ## Audit corrections to the paper and errata to cited works
 
 Before an error in the paper enters an erratum or `MANUSCRIPT_CORRECTIONS.md`,
-have a reviewer who did not record it try to refute it. Claiming an error that
-is not one does more harm than missing one. Read the source location in the
-version the deliverable cites, and check:
-
-- the notation, conventions and standing assumptions of the paper, including
-  those stated in another section, a footnote or an earlier paper it relies on;
-- whether the claimed counterexample satisfies every hypothesis of the paper's
-  statement, as the paper means it, and violates its conclusion;
-- whether the failing step is really used, or another argument in the paper
-  covers it;
-- that the Lean evidence formalizes the paper's statement and not a
-  mistranslation, and is proved without `sorry` or unexpected axioms;
-- that the correction is the smallest one that makes the claim true, and that
-  its stated effect on the main results is right;
-- that an imprecision or a formalization choice has not been recorded as an
-  error.
-
-Give a verdict per entry: confirmed, reclassified, or withdrawn, with the
-reason. Only confirmed entries go into the deliverable.
-
-For an entry of `CITED_WORKS_ERRATA.md`, an error in a work the paper cites, the
-bar is higher: it says that other authors are wrong. Apply the checks above to
-that work, read in the version the entry names, and also check:
-
-- the cited work's own conventions, normalizations and standing assumptions,
-  which may differ from the paper's (a sign, an orientation, a parametrization);
-- that the work states the claim in the form recorded, and that a misreading or
-  a wrong citation by the paper is not being attributed to the work;
-- whether a published erratum, a later version or the later literature already
-  corrects it, and that the entry says what was searched;
-- that the evidence is a counterexample or a corrected version proved in Lean,
-  or a refutation that you checked yourself against the version read.
-
-Without such evidence the entry stays suspected; give the same verdicts
-otherwise, and check the entry's stated effect on the paper formalized.
+or an error in a cited work is confirmed in `CITED_WORKS_ERRATA.md`, a reviewer
+who did not record it tries to refute it with the checklists of
+[references/correction-audit.md](references/correction-audit.md), and gives a
+verdict per entry: confirmed, reclassified, or withdrawn.
 
 ## Check the proof evidence
 
 Compile the exact targets and inspect `#print axioms` through a temporary probe
 with current imports, batching related queries after coherent edits. An earlier
-verification claim still needs current evidence.
-
+verification claim still needs current evidence. The permitted axioms are those
+of [`lean-workflow`'s build and kernel discipline](../lean-workflow/SKILL.md#build-and-kernel-discipline).
 A successful Lean Beam probe, an empty goal list (a probe running `sorry`
 leaves none either) or a "save ready" status (which tolerates `sorry`) is
 development feedback, not proof evidence: base the verdict on the compiled
-targets and the axiom check.
-
-Reuse mechanical outputs only when source, proof bodies, dependencies,
-toolchain, configuration, and targets are clearly unchanged. Do not treat a
-summary as a source audit. Reuse statement-fidelity findings when the source,
-elaborated statement, and semantic dependencies are unchanged; proof-correspondence
-findings also depend on the proof route and relevant implementation dependencies.
-After proof changes, check whether that correspondence changed and refresh the
-affected findings, preserving the rest. A tactic-only refactoring need not cause
-a full source audit. Preserve findings, including unresolved issues, and review
-status; honor required fresh review, and never turn self-review into independent
-review through reuse. Rerun focused checks or review when uncertain.
-
-An independently reconstructed exact-type `example` can catch binder or
-elaboration surprises; use it when useful or required, without a proof hole. For
-publication targets, including GitHub-only artifacts, only `propext`,
-`Classical.choice`, and `Quot.sound` may appear in the axiom closure, subject to
-any stricter project policy. Report incompatibilities with established policy
-before changing it; never widen it merely to pass a check. Inspect
-relevant definitions as well as headline theorems. A text search alone cannot
-establish this closure.
+targets and the axiom check. An independently reconstructed exact-type
+`example` can catch binder or elaboration surprises; use it when useful or
+required, without a proof hole.
 
 Trace the advertised proof through its project-local dependencies. A
 substantial-looking lemma it does not use proves nothing for it; a `sorry`,
@@ -211,20 +140,38 @@ Respect frozen-file and Challenge exceptions precisely. An allowed draft hole
 can coexist with a faithful statement, but its export is still unproved. Never
 use a draft to certify a dependency or weaken a frozen statement to close it.
 
-For publication of named mathematical results, inspect the Challenge/Solution
-pair and Comparator evidence by default, including small or one-theorem GitHub-only
-projects. Check that the exact candidate revision, comparison paths and configuration,
-and compared declarations cover the advertised exports and their transitive semantic
-definitions. Review the Challenge against the mathematical source independently of
-the proof; two matching interfaces can share the same source error. Preserve the
-scoped review and evidence-reuse criteria above, without per-helper comparison work.
+For publication, check the Challenge/Solution pair, the Comparator evidence and,
+for a requested full verification, the Palomar mechanical report as
+`lean-publication`'s
+[complete mechanical preflight](../lean-publication/references/submission.md#complete-mechanical-preflight)
+describes (repository, commit, paths and compared declarations; the mandatory
+kernel results; and, when only the artifact was prepared, the report that this
+check was not run). Review the Challenge against the mathematical source independently
+of the proof: two matching interfaces can share the same source error.
 
-For a requested full Palomar verification or submission, also inspect the current
-full mechanical report, checking its repository, commit, paths, compared
-declarations, and mandatory kernel results. Artifact preparation alone may leave
-this check unrun and must report that limitation.
-A local build, axiom list, or standalone Comparator success is not the complete
-deposit check.
+## Reuse earlier evidence
+
+Reuse mechanical outputs only when the checked source, proof bodies,
+dependencies, toolchain, configuration, and targets are clearly unchanged; a
+matching commit, unchanged signature, or worker summary is insufficient, a
+summary is never a source audit, and no separate evidence cache is kept. Reuse
+statement-fidelity findings when the source, elaborated statement, and semantic
+dependencies are unchanged, and recheck the affected parts after a change to
+them. Proof-correspondence
+findings also depend on the proof route and relevant implementation
+dependencies: after proof changes, refresh the affected findings and preserve
+the rest; a tactic-only refactoring need not cause a full source audit.
+Preserve findings, including unresolved issues, and review status; honor any
+required fresh review. Rerun focused checks or review when uncertain.
+
+When the source paper changes (a new or final version, or one said to be only
+renamed), compare the two LaTeX sources with
+[`scripts/source_diff.py`](scripts/source_diff.py) before reusing anything: it
+lists each numbered statement and labelled display as unchanged, changed (with
+a word diff), moved (its number may change), added or removed, and maps old
+line ranges to new ones. A reviewer classifies each change as notation only or
+substantive; every substantive change is resolved in the paper or in Lean, and
+references to the source are remapped.
 
 ## Give a proportionate verdict
 
@@ -234,9 +181,8 @@ another: a sorry-free proof of an unfaithful statement fails. Give
 concrete findings with source/code locations and missing evidence. Do not
 manufacture a passing verdict from a completed table.
 
-For main-result completion and final deposit, prefer a reviewer who did not write
-the declaration. Qualifying reused independent review components may satisfy
-the corresponding review obligations under the criteria above. Self-review does
-not replace an available or required independent review. If none is available,
-label the review as self-review. Labelled self-review does not satisfy the early
-statement checkpoint. Do not demand independent reviewers for every helper.
+For main-result completion and final deposit, prefer a reviewer who did not
+write the declaration; qualifying reused independent review satisfies the
+corresponding obligations. Label a self-review as such. It never replaces an
+available or required independent review, never passes the early statement
+checkpoint, and does not become independent through reuse.

@@ -10,7 +10,9 @@ and runs the copied check:
 2. a `sorry` fails the check and passes with `--allow-sorry`, which lists it;
 3. an added axiom fails, even with `--allow-sorry`;
 4. `--names` passes on resolving names, fails on a missing one, and reports a name
-   that depends on `sorryAx`.
+   that depends on `sorryAx`;
+5. `--names` fails on a listed theorem of a dependency (outside the audited modules)
+   that depends on a forbidden axiom.
 
     python3 validation/check_library_test.py [--toolchain leanprover/lean4:v4.35.0]
 """
@@ -110,6 +112,19 @@ def main() -> int:
         code, out = check(roots["sorry"], "--allow-sorry", "--names", str(names))
         expect("--names reports a name that depends on sorryAx",
                code == 0 and "1 listed names depend on sorryAx" in out, out)
+
+        # A coverage entry mapped to a dependency's theorem: the dependency is outside the audited modules.
+        dep = roots["clean"]
+        (dep / "lakefile.toml").write_text(LAKEFILE + '\n[[lean_lib]]\nname = "Dep"\n')
+        (dep / "Dep.lean").write_text("axiom Dep.bad : False\ntheorem Dep.unsound : 1 = 2 := Dep.bad.elim\n")
+        (dep / "Toy/Basic.lean").write_text("import Dep\ntheorem Toy.one : 1 = 1 := rfl\n")
+        code, out = check(dep)
+        expect("a library importing a dependency with an axiom passes its own module audit", code == 0, out)
+        names = dep / "names.txt"
+        names.write_text("Toy.one\nDep.unsound\n")
+        code, out = check(dep, "--names", str(names))
+        expect("--names fails on a listed dependency theorem with a forbidden axiom",
+               code != 0 and "Forbidden axiom Dep.bad in listed name Dep.unsound" in out, out)
 
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0

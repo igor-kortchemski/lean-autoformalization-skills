@@ -22,6 +22,7 @@ governs these constraints:
 | Path dependencies | Generally allowed only inside the same snapshot; local policy may prohibit them |
 | Repository content | No submodules, Git LFS pointers, or compiled outputs outside `.lake` |
 | License | One recognized root license file, consistent with the metadata |
+| Generated Lean | Counts toward every limit above and builds offline from the repository, with no external generator: a computational certificate must fit them, and replay in NanoDa as well as in Lean's kernel |
 
 Preserve declaration visibility and exposed bodies required by the module
 system. An allowed draft Challenge is not permission for extra proof holes in

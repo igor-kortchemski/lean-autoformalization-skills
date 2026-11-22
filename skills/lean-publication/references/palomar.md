@@ -20,6 +20,10 @@ imports must satisfy the current allowlist. Challenge and Solution declarations
 must have the same fully qualified names and types, with matching mathematical
 dependencies. Comparator must validate this correspondence; similar-looking
 source text is insufficient. Inspect the actual Solution and its axiom closure.
+Draft the Challenge as soon as the public statements are settled, and run the
+statement comparison then, before proof work: the
+[pitfalls below](#comparator-pitfalls) are cheap to fix at that point and cost
+proof rewrites and a new candidate at the end.
 
 Compare every advertised declaration and its semantic definition closure with
 the paper. Keep conditional results visibly conditional, explain encoding
@@ -37,10 +41,61 @@ result. Do not infer human review, endorsement, novelty, or the submitter's
 relationship from code ownership alone. Preserve third-party notices and
 distinguish paper authors from formalization contributors.
 
+For a formalization of one paper, the project name (`project.name` in
+`formalization.yaml`), which the registry shows as the entry's title, is the
+paper's exact title: that of the version formalized, as cited in the sources,
+with its capitalization and punctuation, its mathematics in plain text or
+Unicode, and no prefix or suffix such as "Lean formalization". This holds when
+the entry covers only some of the paper's results and when several entries
+come from one paper; the project description, the entry's abstract, says
+which results are formalized. The README's title is the same
+([github.md](github.md#help-readers-find-check-and-use-the-result)). An entry
+drawn from several papers, a book or a library has a title chosen by the
+maintainer.
+
 Review the entire submitted tree, including unused files and local dependencies,
 against current policy. On a Palomar-only request for an existing public commit,
 modify only what submission requires; identify any necessary new candidate.
 GitHub presentation improvements and a GitHub Release are not prerequisites.
+
+## Comparator pitfalls
+
+Met with Lean 4.35.0 by a one-file Challenge restating 20 statements and the
+100 definitions and lemmas they reach, from several modules (November 2026).
+Each resolution leaves statements and definitions unchanged; record the
+mismatches and their resolution with the candidate's evidence.
+
+- **Reached lemmas carry their proofs.** A lemma that a statement's
+  definitions reach (through a subtype or a proof inside a definition's body)
+  is restated in the Challenge with its proof, and its proof term must match
+  the development's. A proof that uses module-private auxiliaries, such as
+  those `simp` creates, cannot be restated in one file, and a proof whose term
+  depends on instances found through the imports may differ. Rewrite such
+  proofs in the development (explicit induction or term, a narrower
+  `simp only`), then list the Challenge's constants to confirm that no
+  `_private` name remains.
+- **Shared matchers.** Within one module, Lean reuses an auxiliary matcher for
+  structurally identical `match` expressions. Two definitions from different
+  modules of the development, restated in one file, then share a matcher,
+  and the later one's auxiliary name differs from the development's.
+  `set_option bootstrap.genMatcherCode false in` on the later definition gave
+  it its own matcher, as in the development, without changing a kernel term.
+  It is an internal option: check it again after a toolchain change, and say
+  in a comment that it only aligns auxiliary names.
+- **Instance paths.** With the Challenge's imports, instance search can find
+  a different, propositionally equal instance, so an elaborated statement or
+  definition differs from the development's. Spell the development's instance
+  explicitly (for example `NormedSpace ℝ ℝ` in an integral, or the
+  `SemilatticeSup` path of `Finset.sup`), with a comment saying it is only a
+  spelling.
+- **Configuration fingerprints.** Adding the Challenge and Solution targets
+  changes the Lake configuration, which freeze records may fingerprint: add
+  them before recording a freeze, or re-record under the project's protocol
+  and show that every declaration hash is unchanged.
+- **One mismatch per run.** A local diagnostic that stops at the first
+  mismatch turns each fix into a new run (about three minutes each);
+  comparing the two exports declaration by declaration finds all of them at
+  once.
 
 ## Verify and submit
 

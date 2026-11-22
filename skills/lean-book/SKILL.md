@@ -1,6 +1,6 @@
 ---
 name: lean-book
-description: Set up and steer the formalization of a textbook, monograph, or lecture notes, usually by other authors, as a reusable Lean library with an explicit book-to-code correspondence. Covers the project rules to settle first (source handling, rights, provider authorization, scope, precedence over the paper defaults), the item inventory and stable IDs, correspondence records, the book's errata register, chapter campaigns, coverage claims, and the reading companion. Use when starting or scoping a book project, maintaining its inventory or records, reporting its coverage, or building its companion; individual proofs use lean-workflow.
+description: Set up and steer the formalization of a textbook, monograph, or lecture notes as a reusable Lean library with a book-to-code correspondence. Use when starting or scoping a book project, preparing its source from the PDF, maintaining its inventory, records, or errata register, running chapter campaigns, reporting coverage, or building its reading companion; individual proofs use lean-workflow.
 license: CC-BY-4.0
 ---
 
@@ -24,61 +24,68 @@ rights, trust-policy exceptions, or changes to the mathematical target alone.
 
 ## Settle the project rules before Lean work
 
-Write these rules into the project's `AGENTS.md`, starting from
+Write the project's `AGENTS.md` from
 [assets/AGENTS-book.md](assets/AGENTS-book.md), with a `CLAUDE.md` that imports
-it (`@AGENTS.md`). Keep the core short: Codex reads only `AGENTS.md`, and the
-coordinator repeats its rules in every worker brief. Move long material into
-topic files that the core links to.
+it (`@AGENTS.md`), and fill every field: source, provider authorization, scope,
+precedence, rules, environment. Keep the core short: Codex reads only
+`AGENTS.md`, and the coordinator repeats its rules in every worker brief. Move
+long material into topic files that the core links to. Three of its rules have
+reasons that are easy to miss:
 
-1. **Source.** The edition, the PDF that is the authority, and any converted
-   text, which is working material only. Machine transcription silently "fixes"
-   printed typos and moves inline material; check uncertain formulas,
-   quantifiers, and labels against the page image. A locator gives the printed
-   page and the physical PDF page as separate fields.
-2. **Rights and providers.** The book's text is the publisher's. Keep the PDF,
-   converted text, and page images out of version history and out of every
-   published output (HTML, search indexes, exports, logs). Write the
-   `.gitignore` before `git init`, and confirm with `git status --ignored`
-   before the first commit: ignoring a file later does not remove a committed
-   copy. Git worktrees lack ignored files, so local worker briefs give the
-   source by absolute path; a VM worker receives only the passages packaged for
-   it. Record in `AGENTS.md` exactly what book material may be sent to which
-   model provider, for what purpose. Codex and VM workers, and any audit the
-   orchestration profile routes to them, receive source passages; if the rule
-   forbids that, name the fallback (Claude reviewers only, or briefs without
-   the book's text). Installing the skills authorizes nothing, and without the
-   rule the coordinator asks.
-3. **Scope.** Which categories count toward coverage. A usual default:
-   numbered theorems, lemmas, propositions, and corollaries of the chapters are
-   in scope; unnumbered definitions and conventions are recorded when a target
-   needs them; exercises are recorded on demand, outside the headline
-   denominator; appendices count when a chapter target depends on them; remarks
-   and footnotes count when they carry a claim used later.
-4. **Precedence over the paper defaults.** The other skills assume a paper by
-   the user. State that, for this project: there is no publication-status
-   question; errors in the book go to the book's errata register (below), not
-   to `ERRATUM.tex` or `MANUSCRIPT_CORRECTIONS.md`; the correspondence catalog
-   is the coverage record, so no `FORMALIZATION_REPORT.md` is created; and
-   campaigns cover one chapter or section.
-5. **Toolchain and library.** Lean and Mathlib pins, the namespace rule, the
-   license of original code (Apache-2.0, as Mathlib), the installed skill tag,
-   and the repository check `python3 scripts/check.py`.
+- **The PDF is the authority.** Machine transcription silently "fixes" printed
+  typos and moves inline material: check uncertain formulas, quantifiers, and
+  labels against the page image, and compare any other source (the author's
+  LaTeX, another edition or printing) with the chosen PDF before using it.
+- **Ignore the source before the first commit.** The book's text is the
+  publisher's: the PDF, converted text, and page images stay out of version
+  history and every published output (HTML, search indexes, exports, logs).
+  Write the `.gitignore` before `git init` and confirm with
+  `git status --ignored` before the first commit: ignoring a file later does
+  not remove a committed copy. Initialize the repository this way before any
+  Lean work, since revisions, worktrees, and clean-checkout CI depend on it. Git
+  worktrees lack ignored files, so local worker briefs give the source by
+  absolute path; a VM worker receives only the passages packaged for it.
+- **Page images are not passages.** Converting pages with a vision model sends
+  page images, which a rule allowing passages does not cover: name them in the
+  provider rule, or convert locally. Codex and VM workers, and any audit the
+  orchestration profile routes to them, receive source passages; if the rule
+  forbids that, it names the fallback. Installing the skills authorizes
+  nothing; without the rule the coordinator asks.
 
-When publication approaches, settle its target, Palomar compatibility,
-Challenge/Solution pairs and Comparator, Mathlib bump frequency, the license of
-original prose, and the human reviewers.
+The template records these overrides of the paper defaults that the other
+skills assume. For a book project:
 
-Initialize the repository with the source material ignored before any Lean
-work; the rules above rely on revisions, worktrees, and clean-checkout CI.
+- there is no publication-status question;
+- errors in the book go to the book's errata register (below), not to
+  `ERRATUM.tex` or `MANUSCRIPT_CORRECTIONS.md`;
+- the correspondence catalog is the coverage record, so no
+  `FORMALIZATION_REPORT.md` is created;
+- the user's freeze of a statement is its statement review, and an agent review
+  is needed only when the user delegates it
+  ([`lean-statement-audit`, Early statement checkpoint](../lean-statement-audit/SKILL.md#early-statement-checkpoint));
+- campaigns cover one chapter or section.
+
+## Prepare the source before specifying statements
+
+With only the PDF, or a converted text without review records, build a
+reviewed source package for the pilot region first, following
+[references/source-conversion.md](references/source-conversion.md): settle the
+authority, the region, and the permitted processing; pilot the extraction on a
+few hard pages; transcribe in anchored chunks without correcting the
+mathematics; have each chunk compared with the page images by someone who did
+not transcribe it, the comparison tied to the revision it checked; link each
+target to its inherited context; and release the region through the
+acceptance gate. Specify statements only from accepted units. Extend the
+package as dependencies appear; a whole-book conversion is optional.
 
 ## Inventory the book without a setup bottleneck
 
 Use stable, edition-qualified IDs that do not depend on file names or line
 numbers. Check the book's numbering first: when theorems, lemmas, and
-corollaries share one counter per chapter, `book-3e-4.22` with a separate
+corollaries share one counter per chapter, `book-2e-3.17` with a separate
 `kind` field is safer than an ID that repeats the kind. Fix the forms for
-exercises (`book-3e-ex-4.16`), numbered equations, appendix items, and
-unnumbered definitions (`book-3e-ch4-def-independence`); parts are listed
+exercises (`book-2e-ex-3.9`), numbered equations, appendix items, and
+unnumbered definitions (`book-2e-ch3-def-compactness`); parts are listed
 inside the record. Never invent a printed number.
 
 Seed the inventory from any existing extraction or review ledger, and mark each
@@ -97,8 +104,8 @@ several items, and one item may need several declarations.
 Keep one record per inventoried item: identity, source locator, parts,
 formalizations with a list of fully qualified `decls` and relations, a note,
 and one human review. Generate resolution, validation, and origin; campaign
-state stays in the orchestrator. The user's freeze is the statement review; an
-independent agent review delegated by the user goes in the note. See
+state stays in the orchestrator. A statement review that the user delegates to
+an agent goes in the note. See
 [references/correspondence.md](references/correspondence.md) for the schema and
 coverage standards.
 
@@ -111,10 +118,12 @@ that template, it is written for the user: keep it in a git-ignored location
 unless `AGENTS.md` records a decision to publish it. Before writing a
 statement, read the item's entry.
 
+- Only a suspected error in the printed book becomes an entry, and the
+  converted text keeps it as printed. A transcription defect is fixed in the
+  converted text; doubt about what is printed keeps the source unit pending.
 - An entry stays suspected until an independent audit confirms it, at the bar
-  `lean-statement-audit` sets for cited works: the book's own conventions and
-  standing assumptions, a search for a published erratum or later edition, and
-  a counterexample or corrected statement checked in Lean or by hand.
+  for cited works of
+  [`lean-statement-audit`'s correction audit](../lean-statement-audit/references/correction-audit.md#errors-in-cited-works).
 - A corrected statement is a separate formalization of the item, marked
   `variant: corrected` and citing the entry. Never describe it as a proof of
   the printed statement, and count corrected-source coverage separately.
@@ -137,7 +146,7 @@ new definition or translation a small sanity example; it catches mistakes but
 does not replace a fidelity review.
 
 Keep a short terminology guide from the book's terms to Mathlib's names, each
-entry checked against the pinned declaration (for example, a book's "Borel
+entry checked against the pinned declaration (for example, a book's "compact
 space" against the typeclass assumptions of the Mathlib result used).
 
 ## Organize the code as a library
@@ -148,7 +157,7 @@ layer inside the library's folder, for example `Lib/Book/`, so the build, the
 axiom audit, and the documentation linter cover them; they may import the rest
 of the library, never the reverse. Public names are mathematical names. Give
 the book an entry in `docs/references.bib` and cite it in docstrings as Mathlib
-does, in one greppable form such as `[Author2021], Lemma 4.22`; doc-gen4
+does, in one greppable form such as `[Author2019], Lemma 3.17`; doc-gen4
 links these citations to the bibliography. Do not create a custom attribute.
 When a general result differs from the book's presentation, add a thin
 book-facing corollary instead of duplicating definitions or proofs to follow

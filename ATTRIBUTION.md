@@ -62,7 +62,9 @@ The revision of 9 November 2026 revises these two skills after two audits; the
 Pro) and reviewed with Claude Code.
 The six-skill edition of 29 October 2026 was the first published in this
 repository; version 2.0.0 (11 November 2026) replaces it with the Claude Code
-orchestrator edition described above.
+orchestrator edition described above. Version 3.0.0 (22 November 2026) gathers
+the revisions of 11 to 21 November 2026, prepared with Claude Code from
+observed campaigns and audits and described in the [changelog](CHANGELOG.md).
 The instruction text in this adaptation is offered under CC BY 4.0, subject to
 the third-party terms below. This is not an official release or endorsement by
 Scott Armstrong or Palomar.
@@ -85,7 +87,7 @@ and Claude Code, as described above.
 | Material | License |
 | --- | --- |
 | Instruction text: the skills' Markdown files, agent definitions, templates and root documents | [CC BY 4.0](LICENSE), adapted from Scott Armstrong's collection, subject to the third-party terms above |
-| Python scripts written for this package: `skills/lean-orchestrator/scripts/` and `validation/` | [Apache-2.0](LICENSES/Apache-2.0.txt), Copyright © 2026 Igor Kortchemski |
+| Scripts written for this package (Python and shell): the `scripts/` folders of `lean-orchestrator`, `lean-publication`, `lean-statement-audit` and `lean-workflow`, and `validation/` | [Apache-2.0](LICENSES/Apache-2.0.txt), Copyright © 2026 Igor Kortchemski |
 | `skills/lean-library/assets/check_library.py` | [Apache-2.0](LICENSES/Apache-2.0.txt), adapted with modifications from the scripts of one of the author's Lean libraries, described above |
 
 Each script carries an `SPDX-License-Identifier` line.

@@ -97,7 +97,8 @@ likely, needs evidence). Do not invent findings to fill a category.
 
 **D. Ordered remediation plan.** Adoption blockers first, then quality gates
 that change no API, then changes needing design decisions (public statements,
-names, imports, dependencies), then each upstream route. Recommend incremental
+names, public imports that change what downstream code sees, dependencies),
+then each upstream route. Recommend incremental
 work, and list the strengths to preserve.
 
 Stop expanding a check once its evidence answers the question; broaden it when

@@ -14,12 +14,18 @@ owner. This skill creates no exception to the project's axiom, draft or
 frozen-statement policy.
 
 As the coordinator, read the [Claude profile](references/claude-profile.md) at
-setup and at each resumption: roles, models, efforts, caps, campaign phases,
-escalation and quota rules. Read [the Codex worker guide](references/codex-worker.md)
-before delegating to Kimi, Luna, Sol or Astra, and
+setup: its checklist, roles, models, efforts, caps, routes, escalation and
+quota rules. At each resumption, reread its
+[checklist](references/claude-profile.md#checklist), which the project's
+checklist hook prints, and the plan, then the profile sections the next step
+needs. Read each section of [the campaign phases](references/campaign-phases.md)
+when its phase starts. `scripts/wave_check.py`, run before each wave of
+launches, gives each pool's room, this machine's workers and the idle channels. Read [the Codex worker guide](references/codex-worker.md)
+before delegating to Kimi, Luna, Sol or Astra,
 [the VM worker guide](references/openmathos-vm.md) before running a node on
-the Open Math OS VM. Workers follow their brief and do not load these
-references.
+the Open Math OS VM, and [the worker node guide](references/remote-node.md)
+before running workers on another machine of the user's over SSH. Workers
+follow their brief and do not load these references.
 
 Each external route needs the user's authorization for that provider, project
 and material: reuse one given in the conversation, in the project's
@@ -30,7 +36,9 @@ which one you rely on. Installing the skills authorizes nothing.
 When publication is intended, settle interface and dependency choices against
 the current artifact requirements before assigning dependent proof work
 (`lean-project-architecture`, `lean-publication`, or the
-[official submission standard](https://github.com/PalomarRegistry/PalomarPolicy/blob/main/CONTRIBUTING.md)).
+[official submission standard](https://github.com/PalomarRegistry/PalomarPolicy/blob/main/CONTRIBUTING.md)),
+and compare a draft Challenge before the freeze (phase 4 of the
+[campaign phases](references/campaign-phases.md#phases)).
 
 ## Split by actual independence
 
@@ -44,7 +52,7 @@ Before substantial proof work, the relevant main statements and shared
 interfaces must pass an independent statement-fidelity review
 (`lean-statement-audit`, or one reviewer who did not author the declaration
 comparing source, elaborated statement and definitions). A campaign following
-the profile's [phases](references/claude-profile.md#campaign-phases) also
+the [campaign phases](references/campaign-phases.md#phases) also
 needs the user's recorded approval of key statements.
 
 Give each worker the exact target, source location, owned files, usable
@@ -107,5 +115,5 @@ useful state, and launch no replacement. Report changed results, checks, route
 decisions and remaining work, with the profile's
 [settings report](references/claude-profile.md#settings-report) at setup,
 resumption and milestones, and the
-[retrospective](references/claude-profile.md#campaign-retrospective) at the
-close. Unknown external usage is unknown, not zero.
+[close note](references/campaign-phases.md#close-note) at the close. Unknown
+external usage is unknown, not zero.

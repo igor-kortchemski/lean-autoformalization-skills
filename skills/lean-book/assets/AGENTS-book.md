@@ -28,10 +28,15 @@ original prose, and the human reviewers.
 ## Source
 
 - Book: `<authors, title, edition, year>`.
-- Authority: `<absolute path of the PDF>` (git-ignored); SHA-256: `<hash>`.
-- Working text: `<absolute path of the converted text>` (git-ignored; it may
-  differ silently from the print).
-- Locators give the printed page and the PDF page as separate fields.
+- Authority: the PDF `<file name>` (git-ignored); SHA-256: `<hash>`.
+- Working text: `<converted text, path relative to the project>` (git-ignored;
+  it may differ silently from the print).
+- This file is committed: absolute local paths go only in worker briefs and in
+  a git-ignored local file, `<its name>`.
+- Source records: `<source manifest and review ledger paths>`. Statements are
+  specified only from units accepted there.
+- Locators give the printed page and the PDF page as separate fields; printed
+  pages come from `<the printed-page map>`, never from one assumed offset.
 - Read the item's errata entry before specifying its statement.
 
 ## Provider authorization
@@ -40,7 +45,8 @@ original prose, and the human reviewers.
 workers, Open Math OS, the Open Math OS VM), and for what purpose; or: none
 without asking the user.>` Workers and any audit routed to them receive source
 passages; where this section forbids it, `<the fallback: Claude reviewers only,
-or briefs without the book's text>`.
+or briefs without the book's text>`. Page images for conversion: `<which
+provider may receive them, or: local conversion only>`.
 
 ## Scope
 

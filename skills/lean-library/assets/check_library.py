@@ -28,7 +28,9 @@ remain.
 
 `--names FILE` checks a coverage index: FILE lists one fully qualified declaration
 name per line (blank lines and `#` comments ignored). The check fails if a name does
-not resolve, and reports the names whose axiom closure contains `sorryAx`.
+not resolve or if its axiom closure contains an axiom outside the allowed ones, even
+when the name lives in a dependency rather than in the audited modules, and reports
+the names whose axiom closure contains `sorryAx`.
 
 With `--lint-report` it runs the environment linters (`#lint`) over every built
 module instead, Mathlib's own ones included when Mathlib is a dependency, and prints
@@ -131,10 +133,14 @@ run_cmd do
   let catalog : Array Name := #[{listed}]
   let mut unresolved : Array Name := #[]
   let mut catalogHoles : Array Name := #[]
+  -- A listed name may live in a dependency, outside the audited modules: its axiom closure is checked too.
   for name in catalog do
     if env.contains name then
-      if (← collectAxioms name).contains ``sorryAx then
-        catalogHoles := catalogHoles.push name
+      for ax in (← collectAxioms name) do
+        if ax == ``sorryAx then
+          catalogHoles := catalogHoles.push name
+        else unless allowed.contains ax do
+          throwError "Forbidden axiom {{ax}} in listed name {{name}}"
     else
       unresolved := unresolved.push name
   unless unresolved.isEmpty do

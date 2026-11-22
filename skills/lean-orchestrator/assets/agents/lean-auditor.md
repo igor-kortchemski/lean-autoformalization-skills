@@ -1,6 +1,6 @@
 ---
 name: lean-auditor
-description: Independent Sonnet auditor for a Lean formalization campaign. Use for statement-fidelity reviews of key statements, re-audits after sealing, coverage reconciliation and final evidence. Read-only for maintained project files.
+description: Independent Sonnet auditor for a Lean formalization campaign. Use for statement-fidelity reviews of key statements, re-audits before a node is sealed, coverage reconciliation and final evidence. Read-only for maintained project files.
 tools: Read, Grep, Glob, Bash, mcp__lean-beam__lean_update, mcp__lean-beam__lean_run_at, mcp__lean-beam__lean_goals, mcp__lean-beam__lean_hover, mcp__lean-beam__lean_close
 model: sonnet
 skills:

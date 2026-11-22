@@ -10,12 +10,10 @@ Measure the suspected cost, change one cause, and compare. Preserve theorem
 statements, mathematical definitions, pinned versions, and the project's build
 and concurrency rules. Performance work grants no exception to frozen files.
 
-Work autonomously within scope and existing authorization, resolving uncertainties
-from available evidence, project context, and prior decisions first. Ask only for
-essential missing input, decisions, or authorization needed for faithful completion;
-explain the blocker and continue independent work. If questions are prohibited,
-record the blocker and leave dependent work pending without guessing mathematics
-or permission.
+Work autonomously within existing authorization; ask only for an essential
+missing input, decision or permission, naming the blocker and continuing
+independent work; if questions are not allowed, record the blocker and leave
+dependent work pending, never guessing mathematics or permission.
 
 ## Establish a useful baseline
 
@@ -63,10 +61,10 @@ edits. Stop tuning a technique when repeated trials show no useful gain.
 
 For publication targets, including GitHub-only artifacts intended to be
 Palomar-compatible, a faster elaborator is insufficient if the resulting term is
-costly for the independent kernel. Reject native-evaluation axioms, including any
-introduced by `native_decide` or `bv_decide` in the pinned toolchain.
-Recheck affected exports' transitive axiom closures against
-`propext`, `Classical.choice`, and `Quot.sound`. Run the project's independent
+costly for the independent kernel. Recheck affected exports' transitive axiom
+closures against the permitted axioms of
+[`lean-workflow`, Build and kernel discipline](../lean-workflow/SKILL.md#build-and-kernel-discipline),
+which exclude `native_decide` and `bv_decide`. Run the project's independent
 replay when term size or kernel computation is the issue. Full Palomar preflight
 belongs to requested verification or submission, not ordinary performance tuning.
 

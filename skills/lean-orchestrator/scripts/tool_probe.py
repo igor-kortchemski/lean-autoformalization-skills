@@ -4,7 +4,7 @@
 
 Checks a fixed list of tools on PATH and in the usual install directories
 (MacPorts, Homebrew, TeX Live, elan), reads their versions, checks a few Python
-modules, and lists the MacPorts ports requested explicitly. It only reads: it
+modules. It only reads: it
 installs nothing, runs no package manager command that changes anything, sends
 nothing over the network itself, and runs version commands in an empty
 directory under /tmp, outside any project, so that no project's `lean-toolchain`
@@ -112,17 +112,7 @@ def python_interpreters():
     return found
 
 
-def requested_ports(port, timeout):
-    try:
-        out = subprocess.run([port, "-q", "echo", "requested"], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    names = sorted({line.split()[0] for line in out.stdout.splitlines() if line.strip()})
-    return names or None
-
-
-def probe(timeout, ports):
+def probe(timeout):
     report = {"tools": {}, "missing": [], "off_path": [], "hints": []}
     with tempfile.TemporaryDirectory(dir="/tmp" if os.path.isdir("/tmp") else None) as empty:
         for name, executables, version_args, use in TOOLS:
@@ -147,8 +137,6 @@ def probe(timeout, ports):
         path = shutil.which("port" if manager == "macports" else "brew") or next(
             (c for c in candidates if os.path.isfile(c)), None)
         managers[manager] = {"path": path}
-        if manager == "macports" and path and ports:
-            managers[manager]["requested"] = requested_ports(path, timeout * 4)
     report["package_managers"] = managers
     if report["off_path"]:
         dirs = sorted({os.path.dirname(report["tools"][n]["path"]) for n in report["off_path"]})
@@ -186,9 +174,6 @@ def markdown(report):
         present = [m for m, ok in modules.items() if ok]
         lines.append(f"Python modules with `{python}` ({info['version'] or 'version unknown'}): "
                      + (", ".join(present) or "none of " + ", ".join(PY_MODULES)) + ".")
-    requested = report["package_managers"].get("macports", {}).get("requested")
-    if requested:
-        lines.append("MacPorts ports requested: " + ", ".join(requested) + ".")
     for hint in report["hints"]:
         lines.append("")
         lines.append(hint)
@@ -198,12 +183,10 @@ def markdown(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--markdown", action="store_true", help="print a Markdown table")
-    parser.add_argument("--no-ports", action="store_true",
-                        help="do not list the requested MacPorts ports")
     parser.add_argument("--timeout", type=float, default=10.0,
                         help="seconds allowed for each version command")
     args = parser.parse_args()
-    report = probe(args.timeout, not args.no_ports)
+    report = probe(args.timeout)
     print(markdown(report) if args.markdown else json.dumps(report, indent=2))
     return 1 if report["core_missing"] else 0
 
