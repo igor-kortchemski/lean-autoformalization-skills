@@ -8,7 +8,7 @@ coordinates a campaign: it freezes approved statements, hands proofs to
 parallel workers, and seals each result only after a build, an axiom check and
 an independent audit.
 
-Version 3.1.0 (release candidate). See the [changelog](CHANGELOG.md). Adapted
+Version 3.1.0, 13 December 2026. See the [changelog](CHANGELOG.md). Adapted
 from [Scott Armstrong's collection](https://github.com/scottnarmstrong/LeanAutoformalizationSkills),
 via an earlier Codex-orchestrator edition. See
 [attribution and licensing](ATTRIBUTION.md).
@@ -35,7 +35,8 @@ tasks arise.
   project, fetch its build cache with `lake exe cache get`.
 - Claude Code for the campaign coordinator. The standalone skills can also be
   installed for a Codex session.
-- Python 3 for the bundled checks and Git for worktrees and integration.
+- Python 3 (tested with 3.14.4) for the bundled checks, Git for worktrees
+  and integration, and `rsync` for the installation example below.
 - Optional: a logged-in Codex CLI for background work and cross-family
   reviews, or [Lean Beam](https://github.com/leanprover/lean-beam) for probes
   in Claude Code.
@@ -55,22 +56,30 @@ Each directory under `skills/` is a skill. Install them where Claude Code reads
 skills (`.claude/skills/` in a project, or `~/.claude/skills/`) and, for Codex
 workers, where Codex reads them (`.agents/skills/` or `~/.agents/skills/`); a
 symlink keeps one copy. Keep each skill's `references/`, `scripts/` and
-`assets/` with its `SKILL.md`. Optionally copy the subagent definitions from
-`skills/lean-orchestrator/assets/agents/` to the project's `.claude/agents/`.
+`assets/` with its `SKILL.md`.
+
+For a fresh Claude Code installation, replace `/path/to/project` with the
+absolute path to your Lean project. If you already have a copy, check for
+local customizations before replacing any files.
 
 ```sh
-git clone https://github.com/igor-kortchemski/lean-autoformalization-skills.git lean-skills
+git clone --branch v3.1.0 https://github.com/igor-kortchemski/lean-autoformalization-skills.git lean-skills
 cd lean-skills
-git checkout v3.1.0
-mkdir -p /path/to/project/.claude/skills
-rsync -a --exclude='.DS_Store' --exclude='._*' --exclude='.git/' --exclude='.lake/' --exclude='__pycache__/' skills/ /path/to/project/.claude/skills/
+project="/path/to/project"
+mkdir -p "$project/.claude/skills"
+rsync -a --exclude='.DS_Store' --exclude='._*' --exclude='.git/' --exclude='.lake/' --exclude='__pycache__/' skills/ "$project/.claude/skills/"
 ```
 
-For a release candidate, use its checkout for the copy step. For a release,
-record the tag in the project so an
-installed copy can be compared with it by `diff -r`. Before replacing an
-existing installation, check for local customizations and for skills of the
-same name from another edition; keep one edition per discovery location.
+For campaigns, also install the reviewer and worker definitions from the
+same checkout.
+
+```sh
+mkdir -p "$project/.claude/agents"
+cp skills/lean-orchestrator/assets/agents/*.md "$project/.claude/agents/"
+```
+
+Record the tag in the project so the installed copy can be compared with it
+by `diff -r`. Keep one edition per discovery location.
 Before using this edition on an existing project, check whether its
 instructions designate another coordinator. Codex reads `AGENTS.md` but not
 `CLAUDE.md`, so worker briefs repeat the project rules they depend on.
@@ -81,9 +90,7 @@ starts, resumes, is compacted or is cleared, Claude Code then adds the profile's
 checklist and the plan's path to the context, rather than relying on the
 coordinator to reread them. The command below assumes the skills are in the
 project's `.claude/skills/` (a copy or a symlink); with an installation under
-`~/.claude/skills/` only, put that script path in the command instead. Run the
-command once after adding it, from the project, and check that it prints the
-checklist and finds the plan:
+`~/.claude/skills/` only, put that script path in the command instead.
 
 ```json
 {
@@ -101,6 +108,13 @@ checklist and finds the plan:
     ]
   }
 }
+```
+
+From the project root, check that the hook prints the checklist and finds
+your plan. Adjust `PLAN.md` to match the hook configuration.
+
+```sh
+python3 -I .claude/skills/lean-orchestrator/scripts/checklist_hook.py --plan PLAN.md </dev/null
 ```
 
 When workers need sources that Git ignores (the paper, a converted book), list

@@ -3,7 +3,7 @@
 What was tested is summarized in [TESTING.md](TESTING.md); the history of the
 adaptation is in [ATTRIBUTION.md](ATTRIBUTION.md).
 
-## 3.1.0 — Unreleased
+## 3.1.0 — 13 December 2026
 
 - Start campaigns with Claude Code, native subagents and local builds. An
   optional Codex worker supports bounded proof tasks and independent reviews.
@@ -15,6 +15,10 @@ adaptation is in [ATTRIBUTION.md](ATTRIBUTION.md).
   example files in parallel and report every failure.
 - Check Comparator Challenge source anchors and document the intake checks
   for artifact size, publication history and allowed dependencies.
+
+The package check and all five regression suites passed on Linux. A fresh
+installation passed the checklist hook and a Lean 4.35.0 build. See
+[testing details](TESTING.md#version-310) for coverage and limitations.
 
 ## 3.0.0 — 22 November 2026
 

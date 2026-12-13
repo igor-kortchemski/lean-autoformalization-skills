@@ -1,6 +1,6 @@
 # Testing
 
-## Version 3.1.0 release candidate
+## Version 3.1.0
 
 - The package checker passed, including syntax checks for the scripts and
   shell examples. ShellCheck 0.11.0 reported no errors in `lean_build.sh`.
@@ -12,7 +12,7 @@
 - A fresh install in a small Lean 4.35.0 project exposed all eight skill
   directories and ran the checklist hook against a sample plan. Lake built
   the sample theorem and Lean reported that it depends on no axioms.
-- This candidate was checked on Linux with local projects and test doubles.
+- This release was checked on Linux with local projects and test doubles.
   Live model, VM, SSH and Palomar operations were outside these checks.
 
 ## Version 3.0.0
@@ -28,7 +28,7 @@ pass its own build, axiom check and audits.
 
 Model names and quotas below are those of November 2026 and will age.
 
-## Automatic checks
+### Automatic checks
 
 - [`validation/check_package.py`](validation/README.md) checks the package
   itself: local links and heading anchors, display math, code fences, skill
@@ -54,7 +54,7 @@ Model names and quotas below are those of November 2026 and will age.
     added axiom always fails, an unimported module is still built, and
     `--names` holds a listed dependency theorem to the axiom allowlist.
 
-## Scripts, tested without a model
+### Scripts, tested without a model
 
 - **`codex_worker.py`**, with stub workers in place of Codex: exit codes are
   propagated; each launch gets a fresh attempt directory; `cancel` stops the
@@ -114,7 +114,7 @@ Model names and quotas below are those of November 2026 and will age.
   another. **`code_only_diff.py`** reported no false change on about 6,000
   real Lean files, Mathlib included.
 
-## Campaign trials
+### Campaign trials
 
 On a published research paper, in copies of its Lean project:
 
@@ -141,7 +141,7 @@ On a published research paper, in copies of its Lean project:
   One failure mode was seen once (Kimi repeating a no-op tool call), hence the
   cost caps and the stop on repeated identical calls.
 
-## Real campaigns
+### Real campaigns
 
 From 10 to 19 November the skills ran real campaigns: paper formalizations, a
 book formalization with `lean-book`, and a library consolidation with
@@ -191,7 +191,7 @@ What changed the skills:
   an approach in Lean; paper versions were compared by hand (hence
   `source_diff.py`).
 
-## Publication
+### Publication
 
 - **READMEs** (11 November): nine READMEs of paper formalizations were
   compared; the two shortest read best, and the outline in
@@ -207,7 +207,7 @@ What changed the skills:
   publication candidate had commits with empty addresses, which the scan now
   reports.
 
-## Library and book skills
+### Library and book skills
 
 `check_library.py` was run on small module-system and non-module projects:
 every module built, including an unimported one; a public theorem resting on a
@@ -215,7 +215,7 @@ every module built, including an unimported one; a public theorem resting on a
 `axiom`. `lean-library` and `lean-book` were audited twice, read-only, then
 used in the library consolidation and the book formalization above.
 
-## Lean Beam (optional)
+### Lean Beam (optional)
 
 A pilot of Lean Beam 0.2.0 on a built project of 83 modules: after a first
 call of 23 to 42 seconds per file, probes took 0.04 to 0.27 seconds, against
@@ -226,7 +226,7 @@ why the profile asks for one. Beam also ran inside Codex's sandbox with a
 loopback-only network profile; one measured pair with a Kimi worker was
 inconclusive, and background workers still do not use it.
 
-## Audits
+### Audits
 
 The package went through several independent read-only audits (Claude
 reviewers, Codex, and one review on Open Math OS), among them an audit for
@@ -237,7 +237,7 @@ found the script defects that `check_scripts_test.py` reproduces; a read-only
 Claude worker checked the removal of repeated rules for lost ones.
 Every finding of high or medium severity was checked before being fixed.
 
-## Not yet tested
+### Not yet tested
 
 - A Palomar submission, and a new registration following the history review.
 - The caps at their limits within one campaign (4 compiling Codex workers
