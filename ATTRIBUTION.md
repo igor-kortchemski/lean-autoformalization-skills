@@ -65,6 +65,9 @@ repository; version 2.0.0 (11 November 2026) replaces it with the Claude Code
 orchestrator edition described above. Version 3.0.0 (22 November 2026) gathers
 the revisions of 11 to 21 November 2026, prepared with Claude Code from
 observed campaigns and audits and described in the [changelog](CHANGELOG.md).
+Version 3.1.0 refreshes this public edition with the revised orchestration,
+publication and library checks, and documents a local-first setup.
+
 The instruction text in this adaptation is offered under CC BY 4.0, subject to
 the third-party terms below. This is not an official release or endorsement by
 Scott Armstrong or Palomar.

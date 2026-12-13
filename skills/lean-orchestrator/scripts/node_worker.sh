@@ -6,18 +6,22 @@
 #   node_worker.sh status                       running tasks, load, memory, disk
 #   node_worker.sh init PROJECT                 first copy of a project on the node
 #   node_worker.sh sync PROJECT [PATH...]       push the current branch, copy ignored PATHs, build
+#   node_worker.sh snapshot PROJECT TASK MODULE...
+#                                               commit HEAD plus the uncommitted files of MODULE's import
+#                                               closure (not on any branch) and push it as branch snap-TASK
 #   node_worker.sh worktree PROJECT TASK [BASE] worktree + branch wt-TASK with a cloned .lake and the
 #                                               ignored paths listed in the project's .worktree-sources
 #   node_worker.sh launch PROJECT TASK BRIEF -- LAUNCHER ARGS...
 #                                               run a worker launcher in tmux, wait for it
 #   node_worker.sh wait PROJECT TASK            wait again, e.g. after exit 69 (node unreachable)
 #   node_worker.sh fetch PROJECT TASK           fetch branch wt-TASK into the local repository
-#   node_worker.sh remove PROJECT TASK          delete the node's worktree and branch wt-TASK
+#   node_worker.sh remove PROJECT TASK          delete the node's worktree, branches wt-TASK and snap-TASK
+#                                               (the local refs/node-snapshots/TASK stays)
 #
 # Environment: LEAN_NODE (required, user@host, key login); LEAN_NODE_ROOT, the
 # folder under the home directory that holds the projects on both machines;
 # LEAN_NODE_REMOTE, the local Git remote naming the node (default `node`), which
-# must push to user@host:PATH and nowhere else, or init and sync push nothing;
+# must push to and fetch from user@host:PATH and nowhere else, or nothing is pushed or fetched;
 # LEAN_NODE_INIT_PATH, directories put first in PATH on the node for `init`;
 # LEAN_NODE_OPENMATHOS_KEYS, the node's Open Math OS key file under its home
 # directory (default .config/lean-orchestrator/openmathos.env, mode 600, created
@@ -54,6 +58,13 @@ node_remote() {
   [[ $urls == "$want" ]] || die "a push to the remote $REMOTE of $1 would reach ${(j:, :)${(f)urls}}, not only" \
     "$want: nothing pushed (correct its URLs with \`git remote set-url\`, remove any \`insteadOf\` rewriting" \
     "them, or name another remote with LEAN_NODE_REMOTE)"
+}
+# A fetch reads the remote's fetch URLs, which may differ from its push URLs: they must lead to the project too.
+node_fetch_remote() {
+  local want="${NODE}:$2" urls
+  urls=$(git -C $1 remote get-url --all $REMOTE 2>/dev/null) || die "$1 has no remote $REMOTE: run init first"
+  [[ $urls == "$want" ]] || die "a fetch from the remote $REMOTE of $1 would read ${(j:, :)${(f)urls}}, not" \
+    "$want: nothing fetched (correct its URL with \`git remote set-url\`, or remove any \`insteadOf\` rewriting it)"
 }
 [[ -n $NODE ]] || die "set LEAN_NODE to the node's user@host"
 
@@ -102,7 +113,7 @@ sync)
   D=${ROOT:+$ROOT/}$1; shift; local_root=~/$D
   br=$(git -C $local_root symbolic-ref --short HEAD) || die "no branch checked out in $local_root"
   [[ -z $(git -C $local_root status --porcelain --untracked-files=no) ]] ||
-    print -u2 "node_worker: note: uncommitted changes stay local; only commits reach the node"
+    print -u2 "node_worker: note: uncommitted changes stay local; only commits reach the node (for a task that imports uncommitted files, see snapshot)"
   node_remote $local_root $D
   git -C $local_root push -q $REMOTE $br || die "push of $br failed (the node's checkout must be clean)"
   if (( $# )); then
@@ -115,6 +126,32 @@ git checkout -q $br || exit 1
 print "node at \$(git log -1 --format='%h %s')"
 if command -v lean-build >/dev/null; then lean-build 2>&1 | tail -1; else lake build 2>&1 | tail -1; fi
 EOF
+  ;;
+
+snapshot)
+  need $# 3 "snapshot PROJECT TASK MODULE..."
+  D=${ROOT:+$ROOT/}$1 T=$2; shift 2; local_root=~/$D
+  [[ $T =~ '^[A-Za-z0-9._-]+$' ]] || die "TASK must be letters, digits, dots, dashes or underscores: $T"
+  node_remote $local_root $D
+  git -C $local_root rev-parse -q --verify "refs/node-snapshots/$T" >/dev/null &&
+    die "a snapshot for $T exists: use a new TASK (remove deletes the old one)"
+  out=$(python3 -I ${0:A:h}/import_closure.py --root $local_root --uncommitted "$@") || die "import closure not read"
+  files=(${(f)out})
+  head=$(git -C $local_root rev-parse --verify HEAD) || die "no HEAD in $local_root"
+  scratch=$(mktemp -d) || die "no temporary folder"
+  # A temporary index: the checkout's index, branch and files stay as they are.
+  { GIT_INDEX_FILE=$scratch/index git -C $local_root read-tree $head &&
+    { (( ${#files} == 0 )) || GIT_INDEX_FILE=$scratch/index git -C $local_root add -f -- $files } &&
+    tree=$(GIT_INDEX_FILE=$scratch/index git -C $local_root write-tree) } ||
+    { rm -rf $scratch; die "the snapshot's tree failed" }
+  rm -rf $scratch
+  c=$(git -C $local_root commit-tree $tree -p $head -m "node snapshot for $T: HEAD and ${#files} uncommitted file(s)") ||
+    die "the snapshot's commit failed"
+  git -C $local_root update-ref "refs/node-snapshots/$T" $c "" || die "could not record refs/node-snapshots/$T"
+  git -C $local_root push -q $REMOTE "${c}:refs/heads/snap-$T" || die "push of snap-$T failed"
+  print "snapshot snap-$T at $c: HEAD and ${#files} uncommitted file(s)"
+  (( ${#files} )) && print -l -- "  "${^files}
+  print "next: worktree $1 $T snap-$T; take back only the worker's change: git diff $c wt-$T"
   ;;
 
 worktree)
@@ -154,7 +191,15 @@ launch)
   # Reserve the task atomically: mkdir fails when another launch, running or finished, holds it.
   node_test "mkdir -p ~/$TD && test ! -e ~/$TD/node-run.zsh && mkdir ~/$TD/node-run.lock 2>/dev/null" ||
     die "~/$TD already holds a run, running or finished: follow it with wait, or launch under a new TASK (a resumed attempt too)"
-  scp -q $BRIEF "${NODE}:${TD}/brief.md" || die "copy of the brief failed"
+  # Rewrite the brief's absolute home paths when the coordinator and node use different home directories.
+  NHOME=$($SSH 'echo "$HOME"'); unreachable $?
+  SENT=$BRIEF
+  if [[ -n $NHOME && $NHOME != $HOME ]]; then
+    SENT=$(mktemp) || die "no temporary file for the brief"
+    sed "s|${HOME}/|${NHOME}/|g" $BRIEF > $SENT || die "could not rewrite the brief's paths"
+  fi
+  scp -q $SENT "${NODE}:${TD}/brief.md" || die "copy of the brief failed"
+  [[ $SENT == $BRIEF ]] || rm -f $SENT
   { print "cd ~/$D || { print 2 > ~/$TD/node-run.rc; exit 2; }"
     [[ -n ${CLAUDE_CODE_ORGANIZATION_UUID:-} ]] &&
       print "export CLAUDE_CODE_ORGANIZATION_UUID=${(q)CLAUDE_CODE_ORGANIZATION_UUID}"
@@ -218,6 +263,7 @@ EOF
 fetch)
   need $# 2 "fetch PROJECT TASK"
   D=${ROOT:+$ROOT/}$1 T=$2
+  node_fetch_remote ~/$D $D
   git -C ~/$D fetch -q $REMOTE "wt-${T}:refs/heads/wt-${T}" || die "fetch of wt-$T failed"
   git -C ~/$D log -1 --format="fetched wt-$T at %h %s" wt-$T
   ;;
@@ -228,9 +274,12 @@ remove)
   remote_ok "worktree or branch wt-$T not removed" <<EOF
 cd ~/$D || exit 1
 git worktree remove --force ~/$D-wt/$T && git branch -q -D wt-$T && print "removed worktree and branch wt-$T"
+rc=\$?
+git branch -q -D snap-$T 2>/dev/null && print "removed branch snap-$T"
+exit \$rc
 EOF
   ;;
 
 *)
-  sed -n '2,26p' $0; exit 2 ;;
+  sed -n '2,29p' $0; exit 2 ;;
 esac

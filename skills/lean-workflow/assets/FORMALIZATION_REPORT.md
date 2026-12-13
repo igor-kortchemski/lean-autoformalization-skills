@@ -9,8 +9,8 @@ Lean edit.
 
 - **Paper and version:** [title, version, date or commit; SHA-256 of the
   exact PDF or source files read, and how they correspond when both are used]
-- **Publication status:** [published in a journal: reference, DOI, and the
-  published version used for locations / arXiv only or submitted: version /
+- **Publication status:** [published in a journal: reference and DOI (the
+  erratum gives locations in the arXiv version formalized) / arXiv only or submitted: version /
   not distributed], as answered by the author at the start
 - **Declared formalization scope:** [whole paper or explicit exclusions]
 - **Lean repository and revision:** [repository and commit/tag]

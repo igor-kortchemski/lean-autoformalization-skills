@@ -8,11 +8,10 @@ coordinates a campaign: it freezes approved statements, hands proofs to
 parallel workers, and seals each result only after a build, an axiom check and
 an independent audit.
 
-Version 3.0.0, 22 November 2026; see the [changelog](CHANGELOG.md). Adapted
+Version 3.1.0 (release candidate). See the [changelog](CHANGELOG.md). Adapted
 from [Scott Armstrong's collection](https://github.com/scottnarmstrong/LeanAutoformalizationSkills),
-via an earlier, unpublished adaptation for Codex orchestration; see
+via an earlier Codex-orchestrator edition. See
 [attribution and licensing](ATTRIBUTION.md).
-This is not an official release of that collection.
 
 ## Skills
 
@@ -27,39 +26,28 @@ This is not an official release of that collection.
 | [lean-library](skills/lean-library/SKILL.md) | Layer, check, document and audit a reusable library |
 | [lean-book](skills/lean-book/SKILL.md) | Formalize a book by other authors as a library, with honest coverage claims |
 
-Ordinary work needs only `lean-workflow`; load the others when their task
-arises. Everything except `lean-orchestrator` works with Claude Code alone.
+Use `lean-workflow` for ordinary Lean work. Add the other skills when their
+tasks arise.
 
 ## Requirements
 
-- A Lean 4 project with Mathlib, and its Mathlib cache (`lake exe cache get`).
-- Claude Code, logged in.
-- For campaigns with background workers (`lean-orchestrator`), one or more of:
-  - the Codex CLI, logged in with a ChatGPT plan, for GPT workers;
-  - an [Open Math OS](https://os.openmathmodel.org) team account, for Kimi and
-    other models through the Codex CLI, and optionally on the team's hosted VM.
-    It needs the keys `OPENMATHOS_API_KEY` and, for quota readings and the VM,
-    `OPENMATHOS_PLATFORM_KEY`, in the macOS Keychain or the environment;
-  - optionally, other Macs reached over SSH as worker nodes
-    ([remote-node.md](skills/lean-orchestrator/references/remote-node.md)).
-- Python 3 for the bundled scripts (standard library only; tested with 3.14
-  and 3.15), and `zsh` for the worker-node script. They also call `curl` (the
-  VM launcher), `git`, and macOS `security` (keys in the Keychain).
-- Optional: [Lean Beam](https://github.com/leanprover/lean-beam) for fast
-  probes on the Claude side (see below).
+- A Lean 4 project with its toolchain and dependencies available. For a Mathlib
+  project, fetch its build cache with `lake exe cache get`.
+- Claude Code for the campaign coordinator. The standalone skills can also be
+  installed for a Codex session.
+- Python 3 for the bundled checks and Git for worktrees and integration.
+- Optional: a logged-in Codex CLI for background work and cross-family
+  reviews, or [Lean Beam](https://github.com/leanprover/lean-beam) for probes
+  in Claude Code.
 
-**Unofficial Open Math OS tools.** The VM launcher (`vm_worker.py`) drives the
-Open Math OS VM through the web app's own protocol, which is not documented,
-and the Open Math OS quota reader (`openmathos_quota.py`, also used by the
-Codex launcher for its quota floor) calls the Platform API, which is not
-publicly documented either. They are unofficial: not endorsed or supported by
-Open Math OS, and they may break or be refused at any time. Use them at your
-own risk and within Open Math OS's terms, or leave the VM route out of your
-campaigns. The models themselves are called through the documented model API.
-
-Developed and tested on macOS (a four-core Mac with 32 GB); the
-scripts use macOS tools such as `caffeinate` and APFS clones (`cp -c`). Other
-systems are untested.
+Use Claude Code, native subagents and local Lean builds to start. Add one
+[Codex worker](skills/lean-orchestrator/references/codex-worker.md) if the
+project needs bounded background work or cross-family review. The
+[Claude profile](skills/lean-orchestrator/references/claude-profile.md#editable-settings)
+describes the optional [Open Math OS VM](skills/lean-orchestrator/references/openmathos-vm.md),
+[Gemini](skills/lean-orchestrator/references/gemini-worker.md), and
+[SSH workers](skills/lean-orchestrator/references/remote-node.md), including
+which tools and accounts each one needs.
 
 ## Installation
 
@@ -72,12 +60,14 @@ symlink keeps one copy. Keep each skill's `references/`, `scripts/` and
 
 ```sh
 git clone https://github.com/igor-kortchemski/lean-autoformalization-skills.git lean-skills
-cd lean-skills && git checkout v3.0.0
+cd lean-skills
+git checkout v3.1.0
 mkdir -p /path/to/project/.claude/skills
 rsync -a --exclude='.DS_Store' --exclude='._*' --exclude='.git/' --exclude='.lake/' --exclude='__pycache__/' skills/ /path/to/project/.claude/skills/
 ```
 
-Install from a tagged version and record the tag in the project, so an
+For a release candidate, use its checkout for the copy step. For a release,
+record the tag in the project so an
 installed copy can be compared with it by `diff -r`. Before replacing an
 existing installation, check for local customizations and for skills of the
 same name from another edition; keep one edition per discovery location.
@@ -161,40 +151,25 @@ Start Claude Code from the Lean project directory, then ask, for example:
 - “Use /lean-library to audit this library for public reuse, without changing it.”
 - “Use /lean-book to set up the formalization of this book.”
 
-For a campaign, start the coordinator as the profile recommends, keeping the
-Mac awake (`caffeinate -is claude --model claude-opus-5-5 --effort xhigh`).
+For a campaign, start the coordinator in the Lean project root and follow
+the profile's [setup steps](skills/lean-orchestrator/references/claude-profile.md#apply-the-settings).
 More starters are in [Prompt suggestions](PROMPT_SUGGESTIONS.md).
 
 ## How a campaign runs
 
-Opus at `xhigh` (`high` allowed while proving frozen nodes) coordinates from
-the Lean project directory, following a five-step checklist that the hook
-repeats at each resumption. Sonnet subagents audit and clean up. Routine Lean
-goes to Kimi K3.1 Pro through the Codex CLI where Open Math OS is authorized,
-with GPT 6 Luna as the fallback; hard nodes go to GPT 6.2 Sol; the Open Math
-OS VM takes short, self-contained tasks, and other Macs over SSH add local
-compilation. Statements are approved by you and frozen before workers prove
-them; `freeze_check.py` verifies that a worker changed only the proof holes and
-that the frozen declarations still elaborate to the same types, and
-`merge_check.py` checks a worker's branch before it is merged.
+The coordinator builds a dependency plan and presents key statements for
+approval. After approval, it records the frozen statements and assigns
+dependency-ready proofs. At each integration checkpoint it compares the
+diff against the approved scope, checks that the declarations elaborate
+and build, checks their axioms, and obtains independent review as required.
 
-Everything operational — the checklist, roles, models, caps, routes,
-escalation and quota floors — is in one editable file, the
-[Claude profile](skills/lean-orchestrator/references/claude-profile.md); the
-campaign phases, from blueprint to publication, are in
-[campaign-phases.md](skills/lean-orchestrator/references/campaign-phases.md),
-read as each phase starts. The defaults target a four-core machine, where Lean
-compilation is the bottleneck; adjust the caps to yours (the profile says how).
-Model names are those of November 2026; replace them as models change. The
-bundled scripts in
-[`skills/lean-orchestrator/scripts/`](skills/lean-orchestrator/scripts/)
-launch and cancel Codex, VM and worker-node workers, read quotas and the room
-left before a wave of launches, freeze and check approved statements, check a
-branch before merging, gate heavy builds, list local tools, and count tokens;
-the [Codex worker guide](skills/lean-orchestrator/references/codex-worker.md),
-[VM worker guide](skills/lean-orchestrator/references/openmathos-vm.md) and
-[worker-node guide](skills/lean-orchestrator/references/remote-node.md)
-explain them.
+The [Claude profile](skills/lean-orchestrator/references/claude-profile.md)
+covers the checklist, routes and resource limits. The
+[campaign phases](skills/lean-orchestrator/references/campaign-phases.md)
+describe the mathematical review and integration from setup to handoff.
+The [scripts](skills/lean-orchestrator/scripts/) include `freeze_check.py`
+for statement and dependency checks, `merge_check.py` for integration, and
+`checkpoint_sweep.py` for reconciling active freeze records across a change.
 
 ## Paper companion
 
@@ -227,11 +202,9 @@ new Challenge holes, toolchain or license changes, publication or submission.
 
 ## Testing
 
-[TESTING.md](TESTING.md) summarizes what was actually checked: the scripts'
-regression suites, trial campaigns, real campaigns (paper formalizations, a
-book and a library), Open Math OS runs, and what has not been tested yet,
-among which a Palomar submission. [`validation/`](validation/README.md) holds
-the package check, which runs in CI, and the scripts' regression cases.
+[TESTING.md](TESTING.md) records the release checks. The
+[validation guide](validation/README.md) lists the package check (also run
+in CI) and the regression suites.
 
 ## License
 

@@ -10,8 +10,8 @@ rate-limit reset credits. Requires a Codex CLI logged in with ChatGPT.
 With several Codex accounts, each logged in under its own `CODEX_HOME`, list
 them in an accounts file (default `~/.config/lean-orchestrator/codex-accounts.json`):
 
-    {"accounts": [{"name": "personal", "codex_home": "~/.codex-personal", "weight": 1},
-                  {"name": "work", "codex_home": "~/.codex-work", "weight": 2}],
+    {"accounts": [{"name": "primary", "codex_home": "~/.codex-primary", "weight": 1},
+                  {"name": "secondary", "codex_home": "~/.codex-secondary", "weight": 2}],
      "floor_percent": {"five-hour": 5, "weekly": 10}}
 
 `weight` is the account's allowance relative to the others. `--all` reads every

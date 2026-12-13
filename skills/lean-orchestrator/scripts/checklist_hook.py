@@ -16,7 +16,7 @@ Install it in the project's `.claude/settings.json`, with the plan's path relati
 The path assumes the skills are in the project's `.claude/skills/` (a copy or a symlink); with an installation
 under `~/.claude/skills/` only, put that path in the command. Run the command once after installing it.
 
-It does not reach workers: Claude workers launched with `--restricted` (as a `claude-workers` launcher does) ignore
+It does not reach workers: Claude workers launched by `claude-workers` run with `--restricted`, which ignores
 project settings; Codex workers do not read them; native subagents do not start a session.
 """
 import argparse

@@ -20,6 +20,8 @@ imports must satisfy the current allowlist. Challenge and Solution declarations
 must have the same fully qualified names and types, with matching mathematical
 dependencies. Comparator must validate this correspondence; similar-looking
 source text is insufficient. Inspect the actual Solution and its axiom closure.
+Every name `comparator.json` selects needs a declaration line of its own in the
+Challenge, or intake refuses it ([anchors](#comparator-pitfalls)).
 Draft the Challenge as soon as the public statements are settled, and run the
 statement comparison then, before proof work: the
 [pitfalls below](#comparator-pitfalls) are cheap to fix at that point and cost
@@ -48,7 +50,11 @@ with its capitalization and punctuation, its mathematics in plain text or
 Unicode, and no prefix or suffix such as "Lean formalization". This holds when
 the entry covers only some of the paper's results and when several entries
 come from one paper; the project description, the entry's abstract, says
-which results are formalized. The README's title is the same
+which results are formalized. When it states a main result, it gives every
+hypothesis of the compared Lean statement that the conclusion or a constant
+depends on: read it against the statement before intake (in December 2026
+Palomar's review asked for a missing hypothesis that changed a theorem's
+constant). The README's title is the same
 ([github.md](github.md#help-readers-find-check-and-use-the-result)). An entry
 drawn from several papers, a book or a library has a title chosen by the
 maintainer.
@@ -82,6 +88,12 @@ mismatches and their resolution with the candidate's evidence.
   it its own matcher, as in the development, without changing a kernel term.
   It is an internal option: check it again after a toolchain change, and say
   in a comment that it only aligns auxiliary names.
+- **Shared proof auxiliaries** (December 2026). Within one file, Lean reuses
+  an auto-generated `X._proof_N` whenever its type matches one already
+  created (every proof of `(1+1).AtLeastTwo`, say), so a one-file Challenge
+  refers to another auxiliary name than the development. Declare such
+  auxiliaries explicitly in the development, under its own names, and
+  reference them.
 - **Instance paths.** With the Challenge's imports, instance search can find
   a different, propositionally equal instance, so an elaborated statement or
   definition differs from the development's. Spell the development's instance
@@ -96,10 +108,50 @@ mismatches and their resolution with the candidate's evidence.
   mismatch turns each fix into a new run (about three minutes each);
   comparing the two exports declaration by declaration finds all of them at
   once.
+- **Anchors for intake** (December 2026). Palomar's intake renders the
+  Challenge and refuses every theorem, definition or instance selected in
+  `comparator.json` that has no compiler-backed source anchor there: "Each
+  theorem, definition, or instance selected by comparator.json must have a
+  compiler-backed declaration anchor in the rendered Challenge. Anonymous
+  instances currently have no such Verso anchor." Lean's auxiliary lemmas
+  have none either, such as the `X._proof_N` of a structure instance
+  (`where`) or of a `def` built with structure syntax. Neither a local
+  Comparator run nor the official full preflight detects this: a Challenge
+  that passed both was refused for 23 such names. Give every selected name a
+  declaration line of its own. Avoid selecting auto-generated names, or
+  declare each one explicitly before `X` (`theorem X._proof_N : T := by sorry`,
+  a construction hole) and write `X`'s fields explicitly so that they refer to
+  it. Unselecting a reached auto-generated lemma instead makes Comparator
+  compare it in full, proof included, which fails when the Challenge,
+  importing all of Mathlib, elaborates that proof differently (for
+  `SimpleGraph.Connected.metricSpace._proof_1`, one side used
+  `CharP.cast_eq_zero` where the other used `Nat.cast_zero`).
+  [`scripts/challenge_anchors.py`](../scripts/challenge_anchors.py)
+  `Challenge.lean comparator.json` lists the selected names without a
+  declaration line (exit 1); run it with each statement comparison and
+  before intake.
+
+  To find what to declare, print the development's value with
+  `set_option pp.structureInstances false` (a plain `#print` hides default
+  fields such as `edist`, whose proof is itself a `_proof_N`), then write every
+  field of `X`, defaults included (`edist`, `toUniformSpace`, `toBornology`),
+  with the same terms. When a lemma's type mentions a private declaration (the
+  `edist_dist` field of a pseudometric built with `where` mentions Mathlib's
+  `dist_nonneg'`), name it with
+  `open private dist_nonneg' from Mathlib.Topology.MetricSpace.Pseudo.Defs in`
+  before that one statement, preceded by
+  `set_option backward.privateInPublic.warn false in`, which silences only the
+  private-in-public warning and changes no value. After adding anchors, rerun
+  the statement comparison, Comparator, `leanchecker` and NanoDa.
 
 ## Verify and submit
 
-Run focused project checks and local comparison as useful. Follow
+Run focused project checks and local comparison as useful. Before intake, run
+[`scripts/challenge_anchors.py`](../scripts/challenge_anchors.py) on the
+candidate's Challenge and `comparator.json`; it must exit with 0. It also lists
+every tracked Lean file that does not begin with `module`, the root import file
+included (`lakefile.lean` is exempt): the official preflight refuses such a file
+at its source check, after every local build and comparison has passed. Follow
 [submission.md](submission.md) when full verification or submission is requested,
 reusing existing authorization. Artifact preparation alone does not run the full
 preflight or contact registry intake. Report unrun checks; never claim they passed.

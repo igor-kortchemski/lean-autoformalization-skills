@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """The readings to take before a wave of launches, in one command: each pool's room, this machine's workers, idle channels.
 
-Run it at setup and before each wave (the profile's checklist) and act on its last lines. It calls no model:
+Run it at setup and before each wave (the profile's checklist) and act on its last lines. Use
+`--pools` with no names for local counts only, or list the configured pools, such as `--pools codex`.
+With the option omitted, all quota readers are enabled. It calls no model:
 - Open Math OS: the team's weekly quota, through the bundled `openmathos_quota.py` (needs the Platform key);
 - Codex: each account of the accounts file, or the default login, through the bundled `codex_quota.py`;
-- Claude worker accounts: an optional `claude-workers` launcher's `state` (not included), when it is installed (cached readings: their
+- Claude worker accounts: the `claude-workers` launcher's `state`, when it is installed (cached readings: their
   date is shown), and its API pools, billed per token: the money left of each month's budget;
+- Gemini: the pool's weekly and five-hour windows, through `agy usage --json`, when `agy` is installed;
 then counts on this machine, from every campaign, the Codex workers (Kimi through Open Math OS, or on a Codex
-account), the Claude workers, the Lean processes and the VM slots of runs not known to have finished, and names
+account), the Claude workers, the Gemini workers of `gemini_worker.py`, the Lean processes and the VM slots of runs not known to have finished, and names
 the channels that have room and run nothing, the compiling-worker places left under the machine cap (none while
 the Lean processes running reach `--lean-cap`, since editors, reviewers and the coordinator's builds compile too),
 and where an overflow goes. Room is in percentage points above the pool's floor. When `ps` or `pgrep` fails,
@@ -39,6 +42,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 CLAUDE_FLOORS = {"five_hour": 5, "seven_day": 10}
 CODEX_FLOORS = {"five-hour": 5, "weekly": 10}
+QUOTA_POOLS = ("open-math-os", "codex", "claude-workers", "gemini")
 STALE_HOURS = 12  # a cached Claude-worker reading older than this is shown, not used
 
 
@@ -74,6 +78,27 @@ def open_math(floor):
     return {"remaining_percent": round(left, 1), "room": round(left - floor, 1), "resets_at": week[0].get("resets_at")}
 
 
+def gemini(agy, floor_weekly, floor_five_hour):
+    """The Gemini pool from `agy usage --json`: percent left of each window and the room above the floors."""
+    try:
+        found = subprocess.run([agy, "usage", "--json"], capture_output=True, text=True, timeout=60,
+                               stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        return {"absent": True}
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"error": str(error)[:160]}
+    try:
+        text = json.loads(found.stdout).get("response", "")
+    except ValueError:
+        text = found.stdout
+    windows = dict(re.findall(r"^Gemini Models\t(Weekly|Five Hour) Limit Remaining\t(\d+(?:\.\d+)?)%", text, re.M))
+    if found.returncode != 0 or set(windows) != {"Weekly", "Five Hour"}:
+        return {"error": (found.stderr.strip() or text.strip() or f"exit {found.returncode}")[:160]}
+    weekly, five = float(windows["Weekly"]), float(windows["Five Hour"])
+    return {"weekly": weekly, "five_hour": five,
+            "room": round(min(weekly - floor_weekly, five - floor_five_hour), 1)}
+
+
 def codex_room(report, floors):
     windows = [w for limit in report.get("limits", []) for w in limit.get("windows", [])]
     rooms = [w["remaining_percent"] - floors.get(w["window"], 0) for w in windows
@@ -106,7 +131,7 @@ def codex(accounts, codex_bin):
 def claude_workers(launcher):
     path = Path(launcher).expanduser()
     if not path.is_file():
-        return []  # no claude-workers launcher is installed
+        return []  # the claude-workers skill is not installed
     data, error = run_json([sys.executable, "-I", str(path), "state"], 60)
     if error:
         return [{"name": "claude-workers", "error": error}]
@@ -149,10 +174,12 @@ def parse_ps(text):
         if "codex exec" in command and "--output-last-message" in command:
             groups[pgid] = ("kimi" if 'model_provider="openmathos"' in command else "codex",
                             "read-only" not in command)
+        elif re.search(r"(^|/)agy -p ", command) and "--log-file" in command:  # gemini_worker.py
+            groups[pgid] = ("gemini", "--mode accept-edits" in command)
         elif "claude -p" in command and "--restricted" in command:
             tools = command.split("--tools", 1)[1].split()[0] if "--tools " in command else ""
             groups.setdefault(pgid, ("claude", "Bash" in tools))
-    counts = {"kimi": 0, "codex": 0, "claude": 0, "compiling": 0}
+    counts = {"kimi": 0, "codex": 0, "claude": 0, "gemini": 0, "compiling": 0}
     for kind, compiles in groups.values():
         counts[kind] += 1
         counts["compiling"] += compiles
@@ -161,7 +188,7 @@ def parse_ps(text):
 
 def machine():
     """Workers by kind and Lean processes on this machine; None (unknown) where `ps` or `pgrep` failed."""
-    counts = dict.fromkeys(("kimi", "codex", "claude", "compiling", "lean"))
+    counts = dict.fromkeys(("kimi", "codex", "claude", "gemini", "compiling", "lean"))
     try:
         found = subprocess.run(["ps", "-axo", "pgid=,command="], capture_output=True, text=True)
         if found.returncode == 0:
@@ -259,24 +286,45 @@ def plan_check(root, plan):
             "in_flight": [{"what": what, "named": any(name in text for name in names)} for what, names in items]}
 
 
-def notes(r, cap, vm_cap, lean_cap=4):
+def env_int(name, default):
+    """A positive integer from the environment (a machine's own setting), else the default."""
+    try:
+        value = int(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def notes(r, cap, vm_cap, lean_cap=4, gemini_max=2):
     """What the readings say for this wave, most important first."""
     out, om, here = [], r["open_math"], r["machine"]
+    gem = r.get("gemini", {"absent": True})
     best = max((a["room"] for a in r["codex"] if a.get("room") is not None and not a.get("server_block")),
                default=None)
-    if "room" not in om:
-        out.append(f"Open Math OS quota unreadable ({om['error']}): no Kimi launch until a reading")
-    elif om["room"] <= 0:
-        out.append("Open Math OS is at or below its floor: launch no Kimi worker")
-    else:
-        out.append(f"Open Math OS is above its floor ({om['room']} points; best Codex account: {best}): Kimi "
-                   f"takes the routine nodes; hard nodes go to Sol, and the VM only takes short, self-contained "
-                   f"tasks; record any exception in the plan")
+    if "error" in om:
+        out.append(f"Open Math OS quota unreadable ({om['error']}): no Kimi launch until a reading; its work "
+                   f"waits, on no other route")
+    elif "room" in om and om["room"] <= 0:
+        reset = f" ({om['resets_at']})" if om.get("resets_at") else ""
+        out.append(f"Open Math OS is at or below its floor: launch no Kimi worker; running ones finish (stopped "
+                   f"below 2%); its work waits for the reset{reset}, on no other route")
+    elif "room" in om:
+        out.append(f"Open Math OS is above its floor ({om['room']} points; best Codex account: {best}); "
+                   f"use only the routes chosen in the plan")
         if here["kimi"] == 0 and r["vm_slots"] == 0:
             out.append("no Kimi worker is running (none through Codex, no VM slot held): Open Math OS is idle")
     readable = [a for a in r["codex"] if a.get("room") is not None]
     if readable and len(readable) == len(r["codex"]) and all(a["room"] < 0 or a["server_block"] for a in readable):
-        out.append("every Codex account is below a floor or blocked: no Luna, Sol or Astra")
+        out.append("every Codex account is below a floor or blocked: no Luna, Sol or Astra"
+                   + ("; routine nodes may go to Gemini Neon high, hard nodes to Gemini Carbon high, and GPT's "
+                      "reviews to a read-only Gemini (gemini_worker.py)" if gem.get("room", 0) > 0 else ""))
+    if "error" in gem:
+        out.append(f"Gemini pool unreadable ({gem['error']}): no Gemini launch until a reading")
+    elif "room" in gem and gem["room"] <= 0:
+        out.append(f"Gemini pool at or below its floor ({gem['weekly']}% of the week, {gem['five_hour']}% of five "
+                   f"hours left): launch no Gemini worker")
+    elif "room" in gem and (here.get("gemini") or 0) >= gemini_max:
+        out.append(f"{here['gemini']} Gemini workers running, the most allowed at once ({gemini_max}): no new one")
     for a in r["claude_workers"]:
         if a.get("room") and a["room"] > 0 and not a.get("stale") and not a.get("active") \
                 and not a.get("blocked"):
@@ -300,8 +348,9 @@ def notes(r, cap, vm_cap, lean_cap=4):
                        f"clears it")
         elif a.get("enabled") and (a.get("left_usd") or 0) < 1:
             out.append(f"API pool {a['name']} has used its monthly budget ({a['budget_usd']} USD)")
-    overflow = (f"send dependency-ready nodes to the worker node if one is set up, self-contained ones to the VM "
-                f"({max(vm_cap - r['vm_slots'], 0)} of {vm_cap} slots free)")
+    overflow = "wait for a place or use a configured worker node"
+    if om.get("room", 0) > 0:
+        overflow += f"; a configured VM has {max(vm_cap - r['vm_slots'], 0)} of {vm_cap} slots free for short tasks"
     if here["compiling"] is None:
         out.append("this machine's worker count is unknown (`ps` failed): no free compile place can be "
                    "advised; count the running workers before launching")
@@ -324,12 +373,15 @@ def notes(r, cap, vm_cap, lean_cap=4):
 
 def check(args):
     r = {"observed_at": datetime.now().astimezone().isoformat(timespec="minutes"),
-         "open_math": open_math(args.open_math_floor), "codex": codex(args.accounts, args.codex),
-         "claude_workers": claude_workers(args.claude_workers), "machine": machine(),
-         "vm_slots": live_slots(args.slots_dir)}
+         "open_math": open_math(args.open_math_floor) if "open-math-os" in args.pools else {"absent": True},
+         "codex": codex(args.accounts, args.codex) if "codex" in args.pools else [],
+         "claude_workers": claude_workers(args.claude_workers) if "claude-workers" in args.pools else [],
+         "machine": machine(), "vm_slots": live_slots(args.slots_dir),
+         "gemini": gemini(args.agy, args.gemini_floor_weekly, args.gemini_floor_five_hour)
+         if "gemini" in args.pools else {"absent": True}}
     if args.plan:
         r.update(plan_check(Path(args.project).resolve(), Path(args.plan)))
-    r["notes"] = notes(r, args.cap, args.vm_cap, args.lean_cap)
+    r["notes"] = notes(r, args.cap, args.vm_cap, args.lean_cap, args.gemini_max)
     return r
 
 
@@ -340,11 +392,13 @@ def known(count):
 def show(r, cap, vm_cap):
     om = r["open_math"]
     print(f"Wave check, {r['observed_at']} (room: points above each pool's floor)")
-    print("Open Math OS: " + (f"{om['remaining_percent']}% of the week left, room {om['room']}"
-                              if "room" in om else f"unreadable ({om['error']})"))
-    print("Codex: " + "; ".join(f"{a['name']} " + (f"unreadable ({a['error']})" if "error" in a else
-                                                    f"room {a['room']}" + (" SERVER BLOCK" if a["server_block"] else ""))
-                                for a in r["codex"]))
+    if not om.get("absent"):
+        print("Open Math OS: " + (f"{om['remaining_percent']}% of the week left, room {om['room']}"
+                                  if "room" in om else f"unreadable ({om['error']})"))
+    if r["codex"]:
+        print("Codex: " + "; ".join(f"{a['name']} " + (f"unreadable ({a['error']})" if "error" in a else
+                                                        f"room {a['room']}" + (" SERVER BLOCK" if a["server_block"] else ""))
+                                    for a in r["codex"]))
     accounts = [a for a in r["claude_workers"] if a.get("kind") != "api"]
     pools = [a for a in r["claude_workers"] if a.get("kind") == "api"]
     if accounts:
@@ -361,9 +415,13 @@ def show(r, cap, vm_cap):
             f"{a['active']} of {a['ceiling']} running"
             + ("" if a["enabled"] else ", DISABLED") + (", BLOCKED" if a["blocked"] else "")
             for a in pools))
+    gem = r.get("gemini", {"absent": True})
+    if not gem.get("absent"):
+        print("Gemini: " + (f"unreadable ({gem['error']})" if "error" in gem else
+                            f"{gem['weekly']}% of the week and {gem['five_hour']}% of five hours left, room {gem['room']}"))
     m = r["machine"]
     print(f"This machine, all campaigns: {known(m['kimi'])} Kimi, {known(m['codex'])} Codex, {known(m['claude'])} "
-          f"Claude workers; {known(m['compiling'])} of {cap} compiling workers; {known(m['lean'])} Lean processes; "
+          f"Claude, {known(m.get('gemini'))} Gemini workers; {known(m['compiling'])} of {cap} compiling workers; {known(m['lean'])} Lean processes; "
           f"VM slots {r['vm_slots']} of {vm_cap}")
     if "in_flight" in r:
         print(f"In flight in {r['project']}:" + ("" if r["in_flight"] else " nothing found"))
@@ -378,17 +436,24 @@ def show(r, cap, vm_cap):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--pools", nargs="*", choices=QUOTA_POOLS, default=QUOTA_POOLS,
+                        help="read only these quota pools (no names: local counts only; omitted: all pools)")
     parser.add_argument("--accounts", default="~/.config/lean-orchestrator/codex-accounts.json",
                         help="Codex accounts file (as for codex_worker.py); the default login without it")
     parser.add_argument("--codex", default="codex", help="Codex CLI executable")
     parser.add_argument("--claude-workers", default="~/.claude/skills/claude-workers/scripts/claude_worker.py",
-                        help="an optional claude-workers launcher (not included); skipped when absent")
-    parser.add_argument("--cap", type=int, default=5, help="compiling workers on this machine (profile default 5)")
+                        help="the claude-workers launcher")
+    parser.add_argument("--cap", type=int, default=env_int("LEAN_WORKER_CAP", 5),
+                        help="compiling workers on this machine (default LEAN_WORKER_CAP, else 5)")
     parser.add_argument("--vm-cap", type=int, default=4, help="VM workers across campaigns (default 4)")
-    parser.add_argument("--lean-cap", type=int, default=4,
-                        help="Lean processes at once on this machine, all sources (profile default 4)")
+    parser.add_argument("--lean-cap", type=int, default=env_int("LEAN_PROCESS_CAP", 4),
+                        help="Lean processes at once on this machine, all sources (default LEAN_PROCESS_CAP, else 4)")
     parser.add_argument("--slots-dir", default="~/.cache/lean-orchestrator/vm-slots", help="vm_worker.py slots")
     parser.add_argument("--open-math-floor", type=float, default=5, help="Open Math OS weekly floor (default 5)")
+    parser.add_argument("--agy", default="agy", help="Antigravity CLI executable (the Gemini pool)")
+    parser.add_argument("--gemini-floor-weekly", type=float, default=10, help="Gemini weekly floor (default 10)")
+    parser.add_argument("--gemini-floor-five-hour", type=float, default=5, help="Gemini five-hour floor (default 5)")
+    parser.add_argument("--gemini-max", type=int, default=2, help="Gemini workers at once (default 2)")
     parser.add_argument("--plan", help="the campaign plan: list the work in flight that it does not name")
     parser.add_argument("--project", default=".", help="with --plan, the project root (default: current directory)")
     parser.add_argument("--json", action="store_true", help="print the readings and notes as JSON")

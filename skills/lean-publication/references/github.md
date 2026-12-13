@@ -28,7 +28,8 @@ entry if registered. Links: statements · correspondence record · verification.
 
 ## Main results       paper result → linked Lean declaration → one-line statement
 ## Where to start     the Challenge or main-results file and a few entry points
-## Verify             pins, clone, cache, build, axiom and Comparator checks
+## Verify             pins, clone, cache, build, axiom and Comparator checks;
+                      each check's status with the commit it covered
 ## How it was made    models and tools, reviews, what is not claimed
 ## License and citation
 ```
@@ -53,7 +54,12 @@ entry if registered. Links: statements · correspondence record · verification.
   and explain opening the project folder in VS Code. Normally use
   `lake exe cache get` for Mathlib projects; reproduce committed pins without
   `lake update`. Say in one paragraph what CI and Comparator check, and link
-  the record for the cited commit. Test the commands on the candidate.
+  the record for the cited commit. Give the status of each check completed
+  (fresh-clone build and Comparator run, CI, official preflight) with the
+  commit it covered, and update it with each check, in the README,
+  `formalization.yaml` and the correspondence record alike
+  ([submission.md](submission.md#intake-and-registration)). Test the commands
+  on the candidate.
 - **How it was made.** Name the models, tools and methods, the reviews, and
   what is not claimed, such as a human line-by-line review of the proofs.
 - **License and citation.** Credit authors and contributors, state the license
@@ -142,8 +148,13 @@ Palomar preflight for the same candidate and comparison scope.
 Explain concrete exceptions, such as an incompatible frozen toolchain or an
 application with no advertised mathematical results. Record the missing or
 inapplicable check and next step; do not manufacture a passing badge. Keep ordinary
-builds and applicable axiom checks. Avoid fixed runner cleanup scripts, platform
-matrices, and release automation without a concrete need.
+builds and applicable axiom checks. When CI builds from source a dependency that
+the Mathlib cache does not cover and that has more than a few hundred modules (a
+large library, say), a step freeing the runner's disk, with a pinned action such
+as `jlumbroso/free-disk-space`, is the expected case, and a review keeps it: a
+workflow whose review had removed it failed at its next run with "No space left
+on device" (December 2026). Without such a need, avoid runner cleanup steps;
+avoid platform matrices and release automation without a concrete need.
 
 For larger developments, use
 [Lean Blueprint](https://github.com/PatrickMassot/leanblueprint) when mathematical

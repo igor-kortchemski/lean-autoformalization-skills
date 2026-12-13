@@ -12,7 +12,10 @@ package is a Git repository:
 python3 validation/check_package.py
 ```
 
-It does not execute a model, launch a worker, install skills, or build Lean.
+It does not execute a model, launch a worker, install skills, or build Lean. The
+Lean fixtures and dated evidence of the Codex-orchestrator edition are not
+copied here; they test the skills this edition shares with it, not its
+orchestration route or its changes to `lean-workflow` and `lean-statement-audit`.
 
 ## Regression cases of the library check
 
@@ -22,7 +25,9 @@ network) configured as the skill prescribes, and checks that a clean library
 with an unimported module passes, that a `sorry` fails unless `--allow-sorry`
 is given, that an added axiom always fails, and that `--names` passes on
 resolving names, fails on a missing one, and reports one that depends on
-`sorryAx`. It needs Elan and the Lean toolchain it names (default 4.35.0):
+`sorryAx`; and that `--jobs` compiles every example, prints the outputs in file
+order and names every failure, while one job stops at the first. It needs Elan
+and the Lean toolchain it names (default 4.35.0):
 
 ```sh
 python3 validation/check_library_test.py
@@ -37,10 +42,76 @@ no Mathlib, no network): a clean change passes; added probe commands, `sorry`,
 version and words inside comments and strings are not; `maxHeartbeats` without
 `in` fails; names declared in two modules are reported, while `private` helpers
 and names Lean generates in both are not; a changed module not built makes the
-check incomplete. It needs Elan and Lean 4.35.0:
+check incomplete; `--strict` fails a warning (`lake build --wfail`) and, with
+`--lean-option linter.missingDocs=true`, an undocumented definition; an added
+pretty-printer attribute is reported, and so is an added `import all`, except in
+the files an `--allow-import-all` glob names. It needs
+Elan and Lean 4.35.0:
 
 ```sh
 python3 validation/check_merge_test.py
+```
+
+## Regression cases of the freeze checker and the checkpoint sweep
+
+[`check_freeze_test.py`](check_freeze_test.py) builds a throwaway Lake project
+(Lean only, no Mathlib, no network) with a vendored path dependency and the
+scripts installed in `.agents/skills`, as in a campaign, and takes freeze
+records outside it. It checks the following cases.
+- `check-many` prints, for each record, the lines `check` prints alone;
+- a delaborator imported with other records changes nothing, while one placed
+  in a record's own imports to hide a changed definition is caught by format 5,
+  alone and in a batch, and not by format 4;
+- two modules declaring the same name are checked in separate sessions;
+- a changed definition, a renamed declaration and a broken module fail only
+  their records;
+- a theorem moved to another record's module fails;
+- `check-many --axioms` builds a stale `--module` and reports `sorryAx`;
+- frozen paths are stored relative, and an absolute or outside path fails;
+- a name holding U+2028 is read correctly;
+- a pretty-printer attribute in a helper module is reported;
+- `rerecord` replaces a format 4 record from its commit, and refuses a
+  worktree with changes or a record that does not pass at its commit;
+- `rerecord --later`, in a second project with no printing code:
+  - it is refused without `--later`;
+  - it replaces two records at a later commit in one run (`--jobs 2`), keeping
+    the approved hole text, and the new records pass there;
+  - it never overwrites a record, and refuses an untracked `.lean` file and a
+    record whose commit is not an ancestor;
+  - a delaborator added at a later commit hides a change from the format 4
+    record, while `--later` refuses that commit and the converted record
+    fails;
+  - once the printing code is gone again, it accepts;
+  - in the first project, which holds a delaborator and an unexpander, it is
+    refused;
+- `checkpoint_sweep.py seed`, in the second project:
+  - it refuses a seed sweep that is not accepted, a kept build whose commit is
+    not an ancestor, a changed `lean-toolchain` or `lakefile.toml`, a kept
+    worktree with an untracked file or with a process named `lean` working in
+    it, a worktree that already has a `.lake`, a second seed, and a sweep whose
+    run has started;
+  - a seed whose copy fails (an unreadable file) leaves no `.lake`, no
+    temporary folder and no `seed.json`;
+  - seeded, a sweep gives the cold sweep's verdicts on the same commit: an
+    unchanged record passes; a changed definition, a deleted module and a
+    record importing it fail;
+  - the deleted module's `.olean` is removed from the clone and kept in the
+    seed, and an unchanged module is not rebuilt;
+  - `valid` accepts the checkpoint merged with a plan-only commit, and refuses
+    it merged with a Lean change;
+- `checkpoint_sweep.py`:
+  - it refuses missing, empty or inside folders, the main checkout, an
+    untracked `.lean` file and a changed copy of a record;
+  - it accepts two parts;
+  - it binds the mode and the library command;
+  - `valid` refuses an unaccepted checkpoint and any change outside the
+    allowed paths (a non-ASCII Lean file, a note, a vendored README even with
+    `--may-change '*.md'`, the checker), and accepts a skills update.
+
+It needs Elan and Lean 4.35.0:
+
+```sh
+python3 validation/check_freeze_test.py
 ```
 
 ## Regression cases of the text tools
@@ -79,9 +150,69 @@ refusal, and checks their fixes. It covers:
   beforehand; when it fails during the run, the time limit still stops the
   worker and its group (nothing survives), and `status` and `cancel` report
   "unverified";
+- the Open Math OS floor and stop: `codex_worker.py` lets a running worker
+  go on below the 5% floor (saying so once), stops it below the 2% stop or
+  after three unreadable readings, and refuses a stop above the floor before
+  launching anything; `vm_worker.py wait` lets a turn finish below the floor,
+  interrupts it below the stop (also for a run launched with only a floor
+  recorded) or below a `wait --stop-percent` override, and
+  `wait --follow-up` takes no slot below the floor;
+- `vm_worker.py delete`, with the Platform stubbed: refused while the chat
+  runs, without a fetch, after a fetch made while it ran, for a project of
+  that name the run did not create, and when the project's zip cannot be
+  read back; otherwise the transcript saved to `history.json`, the zip to
+  `project.zip`, and only the run's project moved to the trash, once;
+  `restore`; `--unfetched` for a run abandoned without a handoff or a chat
+  that never got a message; the workspace's cleanup: confirmed by a
+  `CLEANUP DONE` line in the latest turn (shell output or agent text, not an
+  earlier turn nor the placeholder), else one follow-up at effort low that
+  confirms it, or nothing deleted (exit 10) when its turn does not or when it
+  cannot be sent below the floor, and `--skip-cleanup` sending nothing;
+- `vm_worker.py` on the documented Platform API, stubbed: `launch` refusing an
+  effort the model does not offer before creating anything, then the order
+  `model_catalog`, `project_create`, `project_training`, upload and read-back,
+  `chat_create` (titled `--session`), `chat_say` with the model and effort;
+  `stop` through `chat_stop` with `stop_ultramath: false`; `fetch` through
+  `files_list` and `files_download`, and its missing `handoff/` folder on both
+  routes; `wait --follow-up --send` sending with the model and effort and
+  stopping (exit 5) a turn the chat recorded with another model; `--send`
+  refused without `--follow-up` or a file. The stubs fail any case that would
+  reach the network;
+- `vm_worker.py` on a chat whose finished turn is followed by `reminders_paused`
+  or `reminder_*` records (runtime 0.61.0): `state` reads the turn as ended (and
+  an interrupted one as interrupted, a running one as running), usage.json as
+  complete, `wait` sees the end when the reminder arrives between two polls, and
+  `delete` accepts a fetch made before the reminders;
 - `checklist_hook.py`: the profile's checklist and the plan's path printed for
   a compacted session, and exit 0 with a missing plan, an unknown option and
   input that is not JSON;
+- `vm_worker.py live_slots`: a finished or interrupted turn followed by
+  reminder records releases its slot, a running one keeps it;
+- `checkpoint_sweep.py`: path dependencies normalized (`vendor/a/../b`, `./c`,
+  one outside the project), and the stale modules of a build, those with no
+  source at the commit, found with their files;
+- `codex_worker.py` and the build gate: the waits a gate notes counted
+  once where they overlap, an open one while its process lives; a worker that
+  waits 2 s at a stand-in gate and works 2 s passes a 3-second limit, one that
+  waits 5 s stops at twice the limit; the waits kept in `gate-waits.jsonl`;
+- `codex_worker.py`'s void result: flagged for an editing worker that changes
+  nothing and answers in a few words, not for one that changes a file or
+  answers at length, nor for a read-only worker or one stopped at the time
+  limit;
+- `lean_build.sh`, with a stand-in `lake` (needs GNU parallel's `sem`): the
+  two wait notes, arguments with spaces and quotes passed intact, `lake`'s
+  exit code kept; `--pause` returns once a running build ends, a new build
+  waits until `--resume`, and a pause older than three hours is ignored;
+- `import_closure.py`: every form of import in a header (`public`, `meta`,
+  `all`, `«»` names), comments ignored, the lakefile's `srcDir`, a library's
+  `srcDir` inside the package's, and a rename in the working tree;
+- `node_worker.sh snapshot`: HEAD plus the untracked and changed files of the
+  target's import closure, nothing else, pushed as `snap-<task>`, the
+  checkout left as it was; a second snapshot of the task and an unknown module
+  refused; the worker's change, fetched, is the only difference from the
+  snapshot; `fetch` refuses a fetch URL leading to another repository (C21);
+  `remove` deletes the node's snapshot branch, keeps the local ref, and still
+  reports a failed removal;
 - `vm_worker.py`'s guard: it leaves its exit code; a later `wait` attaches to a
   live guard, follows the run itself when the guard died, and ignores it after a
   follow-up;
@@ -100,8 +231,8 @@ refusal, and checks their fixes. It covers:
   remote and pushing every branch;
 - `node_worker.sh`, with the node emulated in a temporary directory by local
   `ssh`, `scp` and `tmux` stand-ins;
-- `wave_check.py`: its count of workers from a `ps` sample, its notes on given
-  readings, and stale Claude-worker readings;
+- `wave_check.py`: counts from a `ps` sample, notes on given readings, stale
+  Claude-worker readings, and provider queries restricted to the selected pools;
 - `wave_check.py`: the `claude-workers` API pools read from a stand-in
   launcher's `state`, the note sending Claude workers to them when every
   worker account is blocked or below its floor (and none while one is free),
@@ -134,9 +265,18 @@ refusal, and checks their fixes. It covers:
   package's assets) not taken for drafts while a private term in them is
   still found, and a repeated home path on one line reported once;
 - `publication_scan.py`: the working tree scanned only when the ref is the
-  checked-out commit.
+  checked-out commit;
+- `lean-publication`'s `challenge_anchors.py`, on small Challenge sources: a
+  Challenge declaring every selected name passes (universe suffixes,
+  attributes, modifiers, an instance priority, `open ... in`, definition
+  names); the `_proof_1` of an anonymous instance and those of a named
+  `where` instance are reported, as is a name found only in a comment, a
+  docstring or a string; names are qualified through nested and dotted
+  namespaces, named sections, `mutual` blocks and `_root_`, and a name
+  selected in the wrong namespace is reported; an unreadable input exits 2.
 
-It needs no model, network or Lean build, and runs in a few seconds:
+It needs no model, network or Lean build, but GNU parallel's `sem` for the
+build-gate case, and runs in under a minute:
 
 ```sh
 python3 validation/check_scripts_test.py

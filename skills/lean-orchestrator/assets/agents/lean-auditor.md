@@ -23,8 +23,12 @@ through Bash, outside the library, and delete them after use.
   probes with targeted imports, and no `lake build` unless the brief grants it.
 - Reconstruct the source meaning before reading the Lean declaration. Take a
   refute-first posture: look for extra or missing premises, quantifier and
-  witness scope, carriers, coercions, normalizations and boundary cases, and
-  for content hidden in hypotheses, class fields or hollow definitions.
+  witness scope, carriers, coercions, normalizations and boundary cases,
+  degenerate cases (zero denominators and Lean's junk values, empty supports,
+  point masses, the zero measure: instantiate one in a granted probe for a
+  statement with a division, a conditioning, a measure or a possibly empty
+  index set), and content hidden in hypotheses, class fields or hollow
+  definitions.
 - If you authored or repaired the declaration or proof under review, say so and
   decline the audit.
 - Do not launch agents or other model processes.

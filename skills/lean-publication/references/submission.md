@@ -38,6 +38,22 @@ paper's ([palomar.md](palomar.md#prepare-the-mathematical-interface)): a
 registered version keeps its metadata, a later version submitted with
 `existing_id` is added beside it, and correcting a registered version is an
 exceptional Registry correction made by a Palomar Technical Maintainer.
+A passing preflight does not check the Challenge's declaration anchors, which
+intake requires: run
+[`challenge_anchors.py`](palomar.md#comparator-pitfalls) first.
+On the commit to be submitted, make the README, `formalization.yaml` and the
+correspondence record give one account of the checks completed: for each
+(local or fresh-clone build and Comparator run, CI, the official preflight),
+the commit it covered, which later commits change documentation only, and the
+month it ran; say that the preflight is the submitter's, distinct from
+Palomar's own verification of the submitted commit. Give one account of the
+approvals too: for each corrected statement, who approved it and when,
+relative to the proof work on it, taken from the plan's approval record, with
+provisional approvals (sleep mode of `lean-orchestrator`) and their
+ratification named as such; the corrections section and the review history
+must agree. Search the three files for
+"pending" and "not yet". Resolve any conflicting accounts of CI or preflight status,
+then run the full preflight on that commit.
 Complete authorized preparation before
 requesting missing authorization. Present the concrete repository, commit,
 Comparator path, claimed relationship, and proposed action, with the protocol

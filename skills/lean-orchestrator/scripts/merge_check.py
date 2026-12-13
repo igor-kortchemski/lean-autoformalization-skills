@@ -3,7 +3,8 @@
 """Pre-merge check of a worker's uncommitted Lean changes: what it added, the names it clashes with, the build.
 
     python3 -I merge_check.py [--root DIR] [--base REF] [--exclude GLOB]... [--build MODULE]...
-                              [--lake PATH] [--json]
+                              [--allow-import-all GLOB]... [--strict] [--lean-option NAME=VALUE]...
+                              [--consumer MODULE]... [--lake PATH] [--json]
 
 Run it from (or with `--root`) the Lake project root of the worktree that holds the worker's uncommitted
 changes, before integrating them. It compares that tree with the commit `--base` (default `HEAD`):
@@ -18,7 +19,9 @@ changes, before integrating them. It compares that tree with the commit `--base`
    `#reduce`, `#synth`, `sorry`, `admit`, `axiom` (a declaration: Lean has no other use of the keyword),
    `native_decide` (and `decide +native`), and `set_option maxHeartbeats` (or
    `synthInstance.maxHeartbeats`) not followed by `in` on the same command, as `freeze_check.py` reads
-   `set_option … in`. Only what the worker added counts: a token whose count grew, reported at the lines
+   `set_option … in`, and `import all`, which opens a module's private declarations to the importer and so
+   hides a missing `public` (except in files matching an `--allow-import-all` glob, such as the project's
+   test folder). Only what the worker added counts: a token whose count grew, reported at the lines
    of the current file that a line diff with the base version marks as new. A comment, string or `«…»`
    name left open, which hides the rest of the file, is reported too.
 3. Duplicate declaration names, read from the compiled modules, not from the text (namespaces, `private`
@@ -39,15 +42,24 @@ changes, before integrating them. It compares that tree with the commit `--base`
    name under a reported name (`Foo.mk` under `Foo`) is listed with it. A changed file without an
    up-to-date `.olean`, or that Lake does not know as a module (exclude a file outside the libraries
    with `--exclude`), makes the check incomplete; other Lean files without an `.olean` are listed in a
-   note, since they were not compared.
-4. Build, last: with `--build MODULE` (repeatable), `lake build MODULE...`, typically the library root.
+   note, since they were not compared. The `challenge_module` that a `comparator.json` at the root names
+   (a Palomar Challenge, which restates the development's names by design) is not compared, with a note.
+4. Build: with `--build MODULE` (repeatable), `lake build MODULE...`, typically the library root.
+5. Strict compilation, last, with `--strict`: what the project's library check would reject, caught at the
+   seal rather than at the next checkpoint. Each changed module, and each `--consumer MODULE` (repeatable),
+   is built with `lake build --wfail` (the lakefile's options apply; any warning, replayed ones included,
+   fails it), and `--build` runs with `--wfail` too. With `--lean-option NAME=VALUE` (repeatable), the options
+   the library check passes on Lean's command line (header, style or long-file linters, say), each of those
+   modules is also compiled with `lake env lean -DwarningAsError=true -DNAME=VALUE... FILE`. A changed file
+   that Lake does not know as a module is noted, not compiled. `--lean-option` and `--consumer` imply
+   `--strict`.
 
 `--lake` (default `lake`) is the Lake executable of every Lake call (`query`, `env`, `build`), so a
 project's compile gate can wrap it, as with `freeze_check.py`. `--json` prints one JSON object instead
 of the report.
 
 Exit codes: 0 when everything passes; 1 when there is a finding (an added token, a duplicate name, a
-failed build), even if another part is incomplete; 2 when the check could not run (not a Git
+failed build or strict compilation), even if another part is incomplete; 2 when the check could not run (not a Git
 repository, an unknown base, Git failing) or is incomplete (a changed module not built or not up to
 date, the Lean probe failing). It changes nothing: it runs only Git commands that read (with
 `GIT_OPTIONAL_LOCKS=0`, so not even the index is refreshed), writes only temporary files, and Lake
@@ -85,7 +97,10 @@ BEFORE, AFTER = freeze.BEFORE, freeze.AFTER
 HASH_COMMAND = re.compile(BEFORE + r"#(print|eval|check|exit|reduce|synth)(?![\w'?])")
 WORDS = ((freeze.SORRY, "sorry"), (re.compile(BEFORE + r"admit" + AFTER), "admit"),
          (re.compile(BEFORE + r"axiom" + AFTER), "axiom"),
-         (re.compile(BEFORE + r"(?:native_decide|decide\s+\+native)" + AFTER), "native_decide"))
+         (re.compile(BEFORE + r"(?:native_decide|decide\s+\+native)" + AFTER), "native_decide"),
+         # A delaborator or unexpander can make a changed declaration print as an approved one (format 4 records).
+         (freeze.PRETTY, "pretty-printer attribute"))
+IMPORT_ALL = re.compile(BEFORE + r"import\s+all" + AFTER)
 HEARTBEATS = re.compile(BEFORE + r"set_option\s+(?:synthInstance\.)?maxHeartbeats" + AFTER)
 GLOBAL_HEARTBEATS = "set_option maxHeartbeats without `in`"
 
@@ -138,10 +153,10 @@ def changed_files(root, base, excludes):
     return kept, excluded
 
 
-def occurrences(code):
+def occurrences(code, import_all=True):
     """(what, offset) of each counted token of `code`, a text with comments and literals blanked."""
     found = [("#" + m.group(1), m.start()) for m in HASH_COMMAND.finditer(code)]
-    for pattern, what in WORDS:
+    for pattern, what in WORDS + (((IMPORT_ALL, "import all"),) if import_all else ()):
         found += [(what, m.start()) for m in pattern.finditer(code)]
     found += [(GLOBAL_HEARTBEATS, m.start()) for m in HEARTBEATS.finditer(code)
               if not freeze.SET_OPTION_IN.match(code, m.start())]
@@ -155,11 +170,12 @@ def new_lines(base_code, code):
             for line in range(j1, j2)}
 
 
-def lexical_findings(path, text, base_text):
-    """The tokens and lexer problems that `text` adds to `base_text`, as findings."""
+def lexical_findings(path, text, base_text, import_all=True):
+    """The tokens and lexer problems that `text` adds to `base_text`, as findings (`import all` counted only
+    with IMPORT_ALL)."""
     code, problems = freeze.strip_code(text)
     base_code, base_problems = freeze.strip_code(base_text)
-    now, before = occurrences(code), occurrences(base_code)
+    now, before = occurrences(code, import_all), occurrences(base_code, import_all)
     fresh, lines = new_lines(base_code, code), text.split("\n")
     findings = []
     for what in sorted({w for w, _ in now}):
@@ -358,6 +374,15 @@ def duplicate_findings(records, modules):
     return list(findings.values()), skipped
 
 
+def challenge_module(root):
+    """The module parts of `comparator.json`'s `challenge_module` at the root, or None."""
+    try:
+        name = json.loads((Path(root) / "comparator.json").read_text(encoding="utf-8")).get("challenge_module")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return tuple(name.split(".")) if isinstance(name, str) and name else None
+
+
 def duplicates(root, changed, lake_path, excludes):
     """(findings, incomplete reasons, notes, names skipped) of the duplicate-name check."""
     files = [path for path, _ in changed if PurePosixPath(path).name != "lakefile.lean"]
@@ -366,9 +391,15 @@ def duplicates(root, changed, lake_path, excludes):
     oleans, missing = built_oleans(root, files, lake_path)
     incomplete = [f"{path}: no up-to-date .olean, duplicate names not checked ({why}; build it, or "
                   "--exclude it if no library holds it)" for path, why in sorted(missing.items())]
+    challenge = challenge_module(root)
+    notes = [f"{'.'.join(challenge)}, comparator.json's challenge_module, is not compared: it restates the "
+             "development's names by design"] if challenge else []
+    oleans = {path: olean for path, olean in oleans.items() if module_of(path, olean)[0] != challenge}
     if not oleans:
-        return [], incomplete, [], 0
+        return [], incomplete, notes, 0
     entries, modules, seen, libraries = [], [], set(), set()
+    if challenge:
+        seen.add(challenge)
     for path, olean in sorted(oleans.items()):
         parts, library = module_of(path, olean)
         entries.append((True, olean))
@@ -389,21 +420,47 @@ def duplicates(root, changed, lake_path, excludes):
     try:
         records = run_probe(root, entries, lake_path)
     except RuntimeError as error:
-        return [], incomplete + [f"Lean probe failed, duplicate names not checked: {error}"], [], 0
+        return [], incomplete + [f"Lean probe failed, duplicate names not checked: {error}"], notes, 0
     findings, skipped = duplicate_findings(records, modules)
     unbuilt = [path for path in sources if PurePosixPath(path).name != "lakefile.lean"
                and path not in missing and not any(fnmatch.fnmatchcase(path, g) for g in excludes)
                and not any(s in built for s in suffixes(path))]
-    notes = [f"{len(unbuilt)} other Lean file(s) have no .olean and were not compared "
-             f"(not built, or in no library): {', '.join(unbuilt[:5])}{' ...' if len(unbuilt) > 5 else ''}"
-             ] if unbuilt else []
+    notes += [f"{len(unbuilt)} other Lean file(s) have no .olean and were not compared "
+              f"(not built, or in no library): {', '.join(unbuilt[:5])}{' ...' if len(unbuilt) > 5 else ''}"
+              ] if unbuilt else []
     return findings, incomplete, notes, skipped
 
 
-def build(root, modules, lake_path):
-    """{"modules", "ok", "output"} of `lake build MODULES`."""
-    code, out, err = lake(lake_path, root, "build", *modules)
+def build(root, modules, lake_path, wfail=False):
+    """{"modules", "ok", "output"} of `lake build MODULES` (with `--wfail`: any warning fails it)."""
+    code, out, err = lake(lake_path, root, "build", *(["--wfail"] if wfail else []), *modules)
     return {"modules": modules, "ok": code == 0, "output": (out + err).strip()[-2000:]}
+
+
+def strict(root, changed, consumers, options, lake_path):
+    """(findings, notes) of the strict compilation: each changed module and each consumer built with
+    `lake build --wfail` (the Lake options apply, any warning fails), then, when OPTIONS are given, compiled again
+    with `lake env lean -DwarningAsError=true -DOPTION...`, as the project's library check compiles it."""
+    findings, notes, modules = [], [], []
+    for path, _ in changed:
+        if (root / path).is_file():
+            modules.append(PurePosixPath(path).with_suffix("").as_posix().replace("/", "."))
+    for module in dict.fromkeys(modules + consumers):
+        code, out, err = lake(lake_path, root, "build", "--wfail", module)
+        text = (out + err).strip()
+        if code != 0 and "unknown target" in text and module not in consumers:
+            notes.append(f"{module}: not a module of a Lake library, not compiled strictly")
+            continue
+        if code != 0:
+            findings.append({"kind": "strict", "how": "lake build --wfail", "module": module, "output": text[-2000:]})
+            continue
+        if options:
+            flags = ["-DwarningAsError=true"] + [f"-D{option}" for option in options]
+            code, out, err = lake(lake_path, root, "env", "lean", *flags, module.replace(".", "/") + ".lean")
+            if code != 0:
+                findings.append({"kind": "strict", "how": "lake env lean " + " ".join(flags), "module": module,
+                                 "output": (out + err).strip()[-2000:]})
+    return findings, notes
 
 
 def describe(finding):
@@ -421,6 +478,8 @@ def describe(finding):
         return f"duplicate {finding['name']}: in {', '.join(finding['modules'])} ({why}{under})"
     if finding["kind"] == "build":
         return f"build {' '.join(finding['modules'])}: FAILED\n{finding['output'][-1500:]}"
+    if finding["kind"] == "strict":
+        return f"strict {finding['module']} ({finding['how']}): FAILED\n{finding['output'][-1500:]}"
     return json.dumps(finding)
 
 
@@ -430,16 +489,27 @@ def main():
     parser.add_argument("--base", default="HEAD", help="Git ref to compare with (default: HEAD)")
     parser.add_argument("--exclude", action="append", metavar="GLOB",
                         help="skip changed files matching GLOB (repeatable; default: scratch/*)")
+    parser.add_argument("--allow-import-all", action="append", default=[], metavar="GLOB",
+                        help="files where an added `import all` is not reported, e.g. 'Test/*' (repeatable)")
     parser.add_argument("--build", action="append", default=[], metavar="MODULE",
                         help="run `lake build MODULE` after the checks (repeatable)")
+    parser.add_argument("--strict", action="store_true",
+                        help="compile each changed module (and each --consumer) as the library check does: "
+                             "`lake build --wfail`, and with --lean-option `lake env lean` with those options")
+    parser.add_argument("--lean-option", action="append", default=[], metavar="NAME=VALUE",
+                        help="an option of the project's library check, e.g. linter.style.header=true "
+                             "(repeatable; implies --strict)")
+    parser.add_argument("--consumer", action="append", default=[], metavar="MODULE",
+                        help="a module that imports the changed ones, compiled strictly too (implies --strict)")
     parser.add_argument("--lake", default="lake", help="Lake executable (default: lake)")
     parser.add_argument("--json", action="store_true", help="print one JSON object instead of the report")
     args = parser.parse_args()
+    args.strict = args.strict or bool(args.lean_option or args.consumer)
     root = Path(args.root).resolve()
     excludes = DEFAULT_EXCLUDE if args.exclude is None else args.exclude
     report = {"root": str(root), "base": args.base, "commit": None, "changed": [], "excluded": [],
               "findings": [], "incomplete": [], "notes": [], "generated_duplicates_skipped": 0,
-              "build": None}
+              "build": None, "strict": None}
     try:
         if not root.is_dir():
             raise CannotRun(f"{root} is not a directory")
@@ -459,7 +529,8 @@ def main():
                 continue
             base_text = "" if base_path is None else git(root, "show", f"{args.base}:./{base_path}").decode(
                 "utf-8", "replace")
-            report["findings"] += lexical_findings(path, text, base_text)
+            report["findings"] += lexical_findings(
+                path, text, base_text, not any(fnmatch.fnmatchcase(path, g) for g in args.allow_import_all))
     except (CannotRun, OSError) as error:
         report["incomplete"].append(f"cannot run: {error}")
         report["result"], report["exit"] = "CANNOT RUN", 2
@@ -472,9 +543,14 @@ def main():
     report["notes"] += notes
     report["generated_duplicates_skipped"] = skipped
     if args.build:
-        report["build"] = build(root, args.build, args.lake)
+        report["build"] = build(root, args.build, args.lake, wfail=args.strict)
         if not report["build"]["ok"]:
             report["findings"].append({"kind": "build", **report["build"]})
+    if args.strict:
+        found, notes = strict(root, changed, args.consumer, args.lean_option, args.lake)
+        report["strict"] = {"options": args.lean_option, "consumers": args.consumer, "ok": not found}
+        report["findings"] += found
+        report["notes"] += notes
     code = 1 if report["findings"] else 2 if report["incomplete"] else 0
     report["result"], report["exit"] = ("FAIL", "INCOMPLETE", "PASS")[[1, 2, 0].index(code)], code
     if args.json:
@@ -489,7 +565,11 @@ def main():
     for reason in report["incomplete"]:
         print(f"INCOMPLETE {reason}")
     if report["build"] and report["build"]["ok"]:
-        print(f"build {' '.join(args.build)}: OK")
+        print(f"build {' '.join(args.build)}{' (--wfail)' if args.strict else ''}: OK")
+    if report["strict"] and report["strict"]["ok"]:
+        print("strict compilation of the changed modules"
+              + (f" and {len(args.consumer)} consumer(s)" if args.consumer else "")
+              + (f" with {' '.join(args.lean_option)}" if args.lean_option else "") + ": OK")
     for note in report["notes"]:
         print(f"note: {note}")
     print(report["result"] + (f" ({len(report['findings'])} finding(s))" if report["findings"] else ""))

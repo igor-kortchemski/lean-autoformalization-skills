@@ -72,6 +72,14 @@ Check especially:
   `def` returning `Prop` that stands in for a theorem. An abstract proxy for a
   source quantity is connected to it by a proved theorem. A comment that
   justifies a deviation is not evidence that the deviation is acceptable.
+- **Degenerate cases:** the statement still says what the source says at its
+  degenerate points: zero denominators ($x/0 = 0$ in ℝ; in ℝ≥0∞, $0/0 = 0$
+  and $x/0 = \top$ for $x \neq 0$), empty supports and index sets, point
+  masses and deterministic laws, the zero measure and $\mu\,\emptyset = 0$,
+  and boundary parameters. For a statement with a division, a conditioning, a
+  measure, or an index set that may be empty, instantiate one such case in
+  Lean (a small probe, granted by the brief) and say whether the conclusion
+  is still the source's.
 
 When there is a concrete reason to suspect a mistranslation, check whether the
 premises have become jointly contradictory. A witness must satisfy all premises;

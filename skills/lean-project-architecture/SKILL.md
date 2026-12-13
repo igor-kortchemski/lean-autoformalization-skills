@@ -59,7 +59,10 @@ rewrites and a new candidate
 Keep statement definitions public and their needed bodies exposed under the
 pinned toolchain's visibility conventions. Definitions copied into the Challenge
 must retain their mathematical content and the identities required by Comparator. Avoid
-private generated names or helper dependencies that cannot travel with them.
+private generated names or helper dependencies that cannot travel with them. Every
+name `comparator.json` selects needs a declaration line of its own in the Challenge,
+an auto-generated `X._proof_N` included, or Palomar's intake refuses it
+([anchors](../lean-publication/references/palomar.md#comparator-pitfalls)).
 Plan and audit the transitive statement closure, not just the top-level imports.
 
 Separate statement and proof modules so proof code never imports the Challenge

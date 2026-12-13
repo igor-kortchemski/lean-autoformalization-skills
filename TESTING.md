@@ -1,5 +1,22 @@
 # Testing
 
+## Version 3.1.0 release candidate
+
+- The package checker passed, including syntax checks for the scripts and
+  shell examples. ShellCheck 0.11.0 reported no errors in `lean_build.sh`.
+- The offline script suite passed all 86 cases, including the check that
+  quota readers run only for the selected providers.
+- On Lean 4.35.0, the freeze and checkpoint suite passed 64 checks, the
+  library suite passed 12, and the merge suite passed 27. The text tools
+  passed 14 cases.
+- A fresh install in a small Lean 4.35.0 project exposed all eight skill
+  directories and ran the checklist hook against a sample plan. Lake built
+  the sample theorem and Lean reported that it depends on no axioms.
+- This candidate was checked on Linux with local projects and test doubles.
+  Live model, VM, SSH and Palomar operations were outside these checks.
+
+## Version 3.0.0
+
 What was actually checked, between 4 and 22 November 2026, mainly on one
 machine: a four-core Mac, now with 32 GB of memory, Lean 4.35.0 and Mathlib
 v4.35.0, Claude Code with Opus 5.5 as coordinator, Codex CLI from 0.165.0

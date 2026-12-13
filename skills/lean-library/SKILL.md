@@ -107,7 +107,10 @@ do not declare the example directory as a `lean_lib`.
 Keep drafts outside the library's folder: the check audits everything in it.
 With `--names FILE`, the check also reads the declarations of the coverage
 index, one per line, fails on a name that does not resolve, and reports the
-names that depend on `sorryAx`.
+names that depend on `sorryAx`. Compiling the examples is often most of its
+time: `--jobs N` compiles N at a time, with every failure still reported, as
+many as fit in memory (2 or 3 on a 4-core machine). It prints the time of each
+step at the end.
 
 During a campaign, frozen statements carry registered `sorry` holes
 (`lean-orchestrator`). Run `check.py --allow-sorry` on the campaign branch: it
@@ -127,6 +130,22 @@ neither replays declarations in the kernel nor shows that statements say what
 is intended: a release also replays the default targets in the kernel
 ([references/build-and-check.md](references/build-and-check.md#kernel-replay-for-a-release)),
 and Comparator checks the results a Challenge covers.
+
+## Consult the reference books
+
+When the user's or the project's instructions name a shelf of reference books,
+read the relevant passage, extracting only the pages needed, at four points:
+
+- before fixing a central definition or the form of a headline statement: the
+  generality, hypotheses and equivalent forms the field uses;
+- when citing a concept in `docs/references.bib`, with the book's numbering;
+- when writing an [upstream route](references/upstream.md) or a Tau Ceti
+  roadmap: the layers the field treats as foundations;
+- in an [audit for reuse](#audit-a-library-for-reuse): the basic results a user
+  looks for first.
+
+The books shape the form of what clients need; they add nothing to the
+library's scope, and for a paper project the paper stays the authority.
 
 ## Design the API from a client's side
 
@@ -235,7 +254,7 @@ which kind of check ran.
 ## Prepare upstream routes separately
 
 Mathlib and Tau Ceti are different routes with different rules; see
-[references/upstream.md](references/upstream.md). Agents prepare code and
+[references/upstream.md](references/upstream.md). For a Tau Ceti roadmap, follow its public contribution guide. Agents prepare code and
 factual handoffs. They never open pull requests, post on GitHub or Zulip, or
 contact maintainers without the user's authorization, and never write the
 community messages that a policy reserves for a human contributor. After a

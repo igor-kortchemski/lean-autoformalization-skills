@@ -3,6 +3,19 @@
 What was tested is summarized in [TESTING.md](TESTING.md); the history of the
 adaptation is in [ATTRIBUTION.md](ATTRIBUTION.md).
 
+## 3.1.0 — Unreleased
+
+- Start campaigns with Claude Code, native subagents and local builds. An
+  optional Codex worker supports bounded proof tasks and independent reviews.
+  Additional providers, multiple accounts and SSH workers have opt-in setup.
+- Recheck frozen declarations and their dependencies in groups, retain the
+  evidence for accepted checkpoints, and run a strict merge check before
+  landing worker changes.
+- Check degenerate cases during statement review. Library checks can compile
+  example files in parallel and report every failure.
+- Check Comparator Challenge source anchors and document the intake checks
+  for artifact size, publication history and allowed dependencies.
+
 ## 3.0.0 — 22 November 2026
 
 Real campaigns since 2.1.0 (paper formalizations, a book formalization, a

@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Launch, follow, stop and collect one Open Math OS VM worker without the browser.
 
-Unofficial and unsupported: not endorsed by Open Math OS, and it may break or be refused at any time.
-
-`launch` wakes the team VM if it sleeps, creates a new project with model training off (and checks it), then
-opens the team VM's runtime and does what the web app does for a new chat: `conversation.say` with the brief
-and the model settings, then `conversation.ensure` and `sessions.create`. It refuses to launch when less than 5%
+Everything goes through the documented Platform API (https://os.openmathmodel.org/v1/doc). `launch` checks
+that the chat offers the model and the effort (`model_catalog`), wakes the team VM (`wake`), creates a new
+project with model training off (and checks it), uploads the files (`files_upload`, read back with
+`files_download` and compared by SHA-256), then creates the chat (`chat_create`, titled `--session`) and sends
+the brief with the model and effort (`chat_say`). `--route runtime` launches through the web app's own runtime
+protocol instead; `stop` and `fetch` then use it too. It refuses to launch when less than 5%
 of the team's weekly quota remains (the floor) or the quota cannot be read, and when `--max-vm-workers` (4)
 runs launched by this script, from any campaign of this user, are still running: each run holds a slot file in
 `--slots-dir` until it ends. It appends to the brief the standard rules every VM run needs (workspace
@@ -16,39 +17,59 @@ isolation, the toolchain setup, the timing log, interim handoff copies, cleanup,
 run for the launch's turn attaches to a live guard and ends with its exit code (`--no-guard` starts none).
 `wait` follows the run through `session_history` and interrupts it on its own input-token cap and time limit
 (both set at launch: 20 million tokens and 45 minutes by default; `wait` can override them), a loop, the
-quota floor, an unreadable quota or history, or any unexpected error. `wait` ends
-with the turn: for a follow-up, start `wait --follow-up` first; it takes a slot again (exit 9 at the cap,
-nothing to send then), waits for the message, sent in the browser, and counts its caps from its start. If
-that `wait` stops before the turn ends, run `wait` again without `--follow-up` and it resumes (with it, the
-same happens while the turn runs, but once the turn has ended it waits for a further message). `stop` interrupts the run. `fetch` downloads the project's handoff/
-folder and compares each file with the SHA-256 the agent printed, when it printed one. `status` prints one
+quota stop, an unreadable quota or history, or any unexpected error. A run that started may finish below the
+floor: `wait` interrupts it only when less than `--stop-percent` (2%, set at launch) remains, and
+`wait --follow-up` sends nothing below the floor. `wait` ends
+with the turn: for a follow-up, run `wait --follow-up --send FILE`; it takes a slot again (exit 9 at the cap,
+nothing sent then), sends FILE's text with the launch's model and effort (`--effort` changes the effort; a
+message that names no model would switch the chat to the platform's default model), checks that the chat
+recorded them (exit 5 otherwise), and counts its caps from its start. Without `--send` it waits for a message
+sent in the browser. If that `wait` stops before the turn ends, run `wait` again without `--follow-up` and it
+resumes (with it, the same happens while the turn runs, but once the turn has ended it waits for a further
+message). `stop` interrupts the run (`chat_stop`, background Ultramath runs left alone). `fetch` downloads the
+project's handoff/ folder and compares each file with the SHA-256 the agent printed, when it printed one, and
+records whether it verified the chat's final state. `delete`, once the run is over and that fetch verified,
+first confirms that the agent deleted its workspace on the VM, which would otherwise go into the saved
+`project.zip` (on the API route the agent's home is the project's folder) and stay on the shared disk until the
+trash is purged: the chat's latest turn must have printed `CLEANUP DONE <path>` (the footer asks for it);
+otherwise it sends one cleanup follow-up as `wait --follow-up --send` would (the launch's model, effort low, 10
+minutes, 2 million input tokens) and reads again; still unconfirmed, it deletes nothing (exit 10).
+`--skip-cleanup` skips the check and the follow-up. It records the outcome in run.json (`cleanup`), saves the
+chat's transcript to `RUN_DIR/history.json` and the whole project (files and chats) to
+`RUN_DIR/project.zip`, then moves the project to the team's trash; `restore` takes it back. Only the web app
+deletes a project for good. `status` prints one
 line. `wait` and `status` save the run's own token counts in `RUN_DIR/usage.json`; everything else about a run
 is kept in `RUN_DIR/run.json`.
 
-The Platform key (`nuc_oc_…`) is read from OPENMATHOS_PLATFORM_KEY or the macOS Keychain item of that name and
-is never printed, nor the runtime ticket. The runtime protocol is the web app's own and is not documented. The
-script speaks IPC 6 over the WebSocket subprotocol `agent-vm-runtime-v1` and was tested on runtime 0.56.0; the
-runtime version is the web app's release number. When the platform runs another release with the same IPC
-version, the script opens the runtime with that version, says so on stderr and records it in run.json; it
-stops when the IPC version or the subprotocol changes. To make that safe, `launch` reads the chat back after
-sending the brief: its first message must be the brief with the model and effort sent, and the first model
-call must run that model at that effort; otherwise the run is interrupted (exit 5). When no model call has
-appeared within `--verify-seconds`, or when `launch` failed after the brief was sent, `wait` finishes the check,
-and interrupts the run (exit 5) if it is still unconfirmed 10 minutes after the brief was sent. `runtime` prints
-the platform's runtime version
-and whether this script can drive it, and launches nothing. Exit codes: 0 done (or, for `launch`, started),
+The Platform key (`nuc_oc_…`) is read from OPENMATHOS_PLATFORM_KEY, the macOS Keychain item of that name or
+`~/.config/lean-orchestrator/openmathos.env` (mode 600, as on Linux) and is never printed, nor the runtime ticket. The operations are documented, but not the fields of the chat's
+records (`session_history`), which the launch check, the caps and `usage.json` read. So `launch` reads the
+chat back after sending the brief: its first message must be the brief with the model and effort sent, and
+the first model call must run that model at that effort; otherwise the run is interrupted (exit 5). When no
+model call has appeared within `--verify-seconds`, or when `launch` failed after the brief was sent, `wait`
+finishes the check, and interrupts the run (exit 5) if it is still unconfirmed 10 minutes after the brief was
+sent. The runtime route speaks IPC 6 over the WebSocket subprotocol `agent-vm-runtime-v1` and was tested on
+runtime 0.56.0; when the platform runs another release with the same IPC version, it opens the runtime with
+that version, says so on stderr and records it in run.json; it stops when the IPC version or the subprotocol
+changes. `runtime` prints the platform's runtime version
+and whether the runtime route can drive it, and launches nothing. Exit codes: 0 done (or, for `launch`, started),
 2 time limit, 3 token or loop cap (run interrupted), 4 quota or history unreadable (`launch`: nothing
-launched; `wait`: run interrupted), 5 runtime changed (another IPC version or subprotocol: nothing sent; or
-the launch check failed: run interrupted; use the browser route of the VM guide until the script is updated),
+launched; `wait --follow-up`: send nothing; `wait`: run interrupted), 5 the launch or follow-up check failed
+(run interrupted), or, on the runtime route, the runtime changed (another IPC version or subprotocol: nothing
+sent); use the browser route of the VM guide until the script is updated,
 6 a limit was reached but the interruption failed (the run may still be spending: stop it), 7 quota floor
-(`launch`: nothing launched; `wait`: run interrupted), 8 unexpected error in `wait` (run interrupted), 9 the
-cap on running VM workers (nothing launched; for `wait --follow-up`, no slot: send nothing), 1 other errors,
+(`launch`: nothing launched; `wait --follow-up`: send nothing) or quota stop (`wait`: run interrupted), 8 unexpected error in `wait` (run interrupted), 9 the
+cap on running VM workers (nothing launched; for `wait --follow-up`, no slot: send nothing), 10 `delete`: the
+workspace's cleanup not confirmed, nothing deleted (6 instead when its cleanup follow-up hit a cap and could not
+be interrupted), 1 other errors,
 including a VM that is asleep or not ready when `stop` reaches it; when `launch` fails after the brief was sent,
-it says so: the agent may be running. `fetch` skips a listed file whose name is not a plain file name.
+it says so: the agent may be running, and a refused `delete` or `restore`. `fetch` skips a listed file whose
+name is not a plain file name.
 Standard library and curl only.
 """
 import argparse
 import base64
+import contextlib
 import fcntl
 from datetime import datetime, timezone
 import hashlib
@@ -60,8 +81,10 @@ import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from urllib.parse import quote
 
@@ -114,29 +137,59 @@ Standard rules of every run on this VM (appended by the launcher):
   panel shows) as soon as a target is proved, after each further one, and at least every 10 minutes of work,
   with a few lines on the state of the proof: a cap can stop the run at any moment.
 - Helpers: put your helper lemmas in a namespace named after your node, or make them `private`.
+- Warnings: your modules must compile without warnings, since the seal runs `lake build --wfail`: fix
+  deprecations, unused `simp` arguments and linter warnings before the handoff.
 - An approach counts only once it has been tried in Lean and has failed to compile or to close the goal; a
   plan, or a judgement that the task is hard, is not one. Do not stop before the owned module builds or two such
   approaches have failed; then stop and log a diagnosis (the target, the approaches tried, the compiler
   evidence).
-- Cleanup: after the last handoff copy, delete the workspace, one directory per tool call.
+- Cleanup: after the last handoff copy, delete the workspace, one directory per tool call, then check that it is
+  gone and print the one line `CLEANUP DONE <workspace path>`.
 - Last step: print each handoff file (`sha256sum`, then `cat`, in chunks of 400 lines with `sed -n` above
   30,000 bytes), then end the turn with no further tool call, not even `true`.
 """
 
+# `delete`'s cleanup follow-up, sent when the chat's latest turn printed no `CLEANUP DONE` line (a run cut by a cap
+# never reaches the footer's cleanup, and the trash does not remove its workspace): its text, effort and caps.
+CLEANUP_TEXT = ("Cleanup only: delete your workspace now, one directory per tool call, then check that it is gone, "
+                "print `CLEANUP DONE <workspace path>` and stop. Do nothing else.")
+CLEANUP_EFFORT, CLEANUP_MINUTES, CLEANUP_INPUT_TOKENS, CLEANUP_POLL = "low", 10, 2_000_000, 20
+CLEANUP_DONE = re.compile(r"^[ \t`*]*CLEANUP DONE[ \t]+([^\s<`*]+)", re.M)  # a path, not the `<…>` placeholder
+CLEANUP_EXIT = 10  # `delete`: the workspace's cleanup was not confirmed, nothing deleted
 
-def keychain_secret(service):
+
+KEY_FILE = "~/.config/lean-orchestrator/openmathos.env"  # mode 600, one NAME=value line per key
+
+
+def stored_secret(name):
+    """NAME from the macOS Keychain item of that name, else from the user's KEY_FILE (a Linux machine, or a
+    Mac without the item) when no one else can read it, or None. The value is never printed."""
     try:
         found = subprocess.run(["security", "find-generic-password", "-a", os.environ.get("USER", ""),
-                                "-s", service, "-w"], capture_output=True, text=True)
+                                "-s", name, "-w"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    except OSError:
+        pass
+    path = Path(KEY_FILE).expanduser()
+    try:
+        if path.stat().st_mode & 0o077:
+            print(f"{path} is readable by others: ignored (chmod 600 it)", file=sys.stderr)
+            return None
+        lines = path.read_text().splitlines()
     except OSError:
         return None
-    return found.stdout.strip() if found.returncode == 0 else None
+    for line in lines:
+        key, sep, value = line.strip().removeprefix("export ").partition("=")
+        if sep and key.strip() == name and value.strip().strip("'\""):
+            return value.strip().strip("'\"")
+    return None
 
 
 def platform_key():
-    key = os.environ.get(KEY_NAME) or keychain_secret(KEY_NAME)
+    key = os.environ.get(KEY_NAME) or stored_secret(KEY_NAME)
     if not key:
-        raise RuntimeError(f"no {KEY_NAME} in the environment or the Keychain")
+        raise RuntimeError(f"no {KEY_NAME} in the environment, the Keychain or {KEY_FILE}")
     return key
 
 
@@ -204,6 +257,107 @@ def history(team, project, session):
         after = page.get("next")
         if after is None or not page.get("records"):
             return records
+
+
+def transfer(path, fields=None, upload=None, method="POST", timeout=300):
+    """A Platform request whose body or answer is a file's bytes: `files_upload` and `files_download`, their fields
+    in the `x-nucleus-arg` header, and the project zip (GET). UPLOAD, a local path, is the body. Returns the
+    answer's bytes; any status but 200 is an error. The authorization header goes through stdin."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "answer"
+        cmd = ["curl", "-sS", "-m", str(timeout), "-X", method, "-H", "@-", "-o", str(out), "-w", "%{http_code}"]
+        if fields is not None:
+            cmd += ["-H", f"x-nucleus-arg: {json.dumps(fields)}"]
+        if upload is not None:
+            cmd += ["-H", "Content-Type: application/octet-stream", "--data-binary", f"@{upload}"]
+        found = subprocess.run(cmd + [f"{BASE}/{path}"], input=f"Authorization: Bearer {platform_key()}\n",
+                               capture_output=True, text=True)
+        if found.returncode != 0:
+            raise RuntimeError(f"{path.split('?')[0]}: curl failed: {found.stderr.strip()[:200]}")
+        data = out.read_bytes() if out.exists() else b""
+    if found.stdout.strip() != "200":
+        raise RuntimeError(f"{path.split('?')[0]} answered {found.stdout.strip()}: "
+                           f"{data[:300].decode(errors='replace')}")
+    return data
+
+
+def wake_api(team, tries=100, pause=3):
+    """`wake` until the VM is ready: it answers 202 `preparing` meanwhile (about five minutes at most)."""
+    answer = {}
+    for _ in range(tries):
+        status, text = post("wake", {"team": team}, timeout=120)
+        if status not in ("200", "202"):
+            raise RuntimeError(f"wake answered {status}: {text[:300]}")
+        try:
+            answer = json.loads(text) if text.strip() else {}
+        except ValueError:
+            answer = {}
+        if status == "200" and answer.get("state") == "ready":
+            return answer
+        time.sleep(pause)
+    raise RuntimeError(f"the VM did not wake: state {answer.get('state')}, stage {answer.get('stage')}")
+
+
+def list_files(team, project, path):
+    """Every entry of a folder of the project (`files_list`, page by page)."""
+    entries, after = [], None
+    while True:
+        page = call("files_list", {"team": team, "project": project, "path": path,
+                                   **({"after": after} if after else {})})
+        entries += page.get("entries", [])
+        after = page.get("next")
+        if not after or not page.get("entries"):
+            return entries
+
+
+def upload_api(team, project, local):
+    """Upload a file to the project's folder, then download it and compare SHA-256."""
+    data, name = Path(local).read_bytes(), Path(local).name
+    transfer("files_upload", {"team": team, "project": project, "path": name}, upload=local)
+    digest = hashlib.sha256(data).hexdigest()
+    back = transfer("files_download", {"team": team, "project": project, "path": name})
+    if hashlib.sha256(back).hexdigest() != digest:
+        raise RuntimeError(f"upload of {name} did not round-trip: nothing was sent to the agent")
+    return {"name": name, "bytes": len(data), "sha256": digest}
+
+
+def check_effort(model, effort):
+    """Refuse a model the chat does not offer, or an effort that model does not offer (`model_catalog`).
+
+    An unreadable catalog only warns: the launch check still compares what the chat ran with what was asked."""
+    try:
+        catalog = call("model_catalog", {})
+    except RuntimeError as error:
+        print(f"vm_worker: model catalog unreadable ({str(error)[:120]}): only the launch check will verify the "
+              f"model and effort", file=sys.stderr)
+        return
+    entry = next((m for m in catalog.get("models", []) if isinstance(m, dict) and m.get("id") == model), None)
+    if entry is None or entry.get("enabled") is False:
+        raise RuntimeError(f"model {model!r} is not offered to chats (`model_catalog`): nothing was launched")
+    levels = entry.get("reasoning") or []
+    if levels and effort not in levels:
+        raise RuntimeError(f"{model} offers the efforts {levels}, not {effort!r}: nothing was launched")
+
+
+def say(record, text, effort):
+    """Send TEXT to the run's chat with its model and EFFORT (`chat_say`); return the message id.
+
+    A message that names no model switches the chat to the platform's default model (24 November 2026)."""
+    said = call("chat_say", {"team": record["team"], "project": record["project"], "session": record["session"],
+                             "text": text, "model": record["model"], "reasoning_effort": effort})
+    if not said.get("message_id"):
+        raise RuntimeError(f"chat_say answered no message id: {str(said)[:200]}")
+    return said["message_id"]
+
+
+def sent_message(record, text):
+    """The id of a message with TEXT in the run's chat, or None: whether a send that failed went out after all."""
+    try:
+        recs = history(record["team"], record["project"], record["session"])
+    except Exception:
+        return None
+    return next((r.get("id") for r in reversed(recs) if r.get("kind") == "user"
+                 and isinstance(r.get("text"), str) and r["text"].strip() == text.strip()), None)
 
 
 class VersionRequired(RuntimeError):
@@ -476,9 +630,9 @@ def live_slots(slots_dir):
             continue
         try:
             recs = history(record["team"], record["project"], record["session"])
-            # A run waiting for its follow-up message holds its slot although its last turn has ended.
-            finished = (not record.get("awaiting_follow_up") and bool(recs)
-                        and recs[-1].get("kind") in ("turn_complete", "interrupted"))
+            # A run waiting for its follow-up message holds its slot although its last turn has ended. The turn's
+            # end is read as everywhere else, reminder records left out (they follow most finished turns).
+            finished = not record.get("awaiting_follow_up") and turn_ended(recs) is not None
         except Exception:
             finished = False  # unknown: count it
         if finished:
@@ -516,9 +670,13 @@ def launch(args):
         brief = brief.rstrip("\n") + "\n" + FOOTER
     if args.max_minutes <= 0:
         raise RuntimeError("--max-minutes must be positive")
+    if not 0 <= args.stop_percent <= args.floor_percent:
+        raise RuntimeError(f"--stop-percent ({args.stop_percent}) must lie between 0 and "
+                           f"--floor-percent ({args.floor_percent})")
     missing = [f for f in args.upload if not Path(f).is_file()]
     if missing:
         raise RuntimeError(f"files to upload not found: {missing}")
+    check_effort(args.model, args.effort)
     team = team_id(args.team)
     if any(p.get("display_name") == args.display_name for p in projects(team)):
         raise RuntimeError(f"a project named {args.display_name!r} exists: choose a new name")
@@ -533,7 +691,8 @@ def launch(args):
     if left < args.floor_percent:
         raise Exit(f"{left:.2f}% of the team's weekly quota remains, below the "
                    f"{args.floor_percent}% floor: nothing was launched", 7)
-    wake_vm(team)  # before taking the slot lock: waking can take minutes
+    # Before taking the slot lock: waking can take minutes. `project_create` answers 409 "asleep" meanwhile.
+    wake_vm(team) if args.route == "runtime" else wake_api(team)
     slots = Path(args.slots_dir).expanduser()
     slots.mkdir(parents=True, exist_ok=True)
     with open(slots / ".lock", "w") as lock:
@@ -546,7 +705,8 @@ def launch(args):
                   "model": args.model, "effort": args.effort, "brief": str(Path(args.brief).resolve()),
                   "weekly_remaining_before": left, "max_input_tokens": args.max_input_tokens,
                   "max_minutes": args.max_minutes, "footer": not args.no_footer,
-                  "floor_percent": args.floor_percent, "max_vm_workers": args.max_vm_workers}
+                  "floor_percent": args.floor_percent, "stop_percent": args.stop_percent,
+                  "max_vm_workers": args.max_vm_workers, "route": args.route}
         run_dir.mkdir(parents=True, exist_ok=True)
         call("project_create", {"team": team, "display_name": args.display_name}, timeout=90)
         found = [p for p in projects(team) if p.get("display_name") == args.display_name]
@@ -561,30 +721,27 @@ def launch(args):
         check = [p for p in projects(team) if p.get("name") == record["project"]]
         if not check or check[0].get("training") is not False:
             raise RuntimeError("model training is not off for the new project: nothing was sent")
-        scope = {"project": record["project"], "session": args.session}
-        message_id = f"u-{uuid.uuid4()}"
         # The agent sees the project's folder at this path; a brief can name it as {PROJECT_REPO}.
         brief = brief.replace("{PROJECT_REPO}", f"/workspace/nucleus/work/projects/{record['project']}/repo")
-        # The web app trims the text it sends: the launch check compares the brief without surrounding space.
+        # The app trims the text it sends: the launch check compares the brief without surrounding space.
         record["brief_sha256"] = hashlib.sha256(brief.strip().encode()).hexdigest()
-        rt = Runtime(team)
-        record["runtime"] = rt.version
-        try:
-            record["uploads"] = [upload(rt, record["project"], f) for f in args.upload]
+        if args.route == "runtime":
+            send_by_runtime(run_dir, record, args, brief)
+        else:
+            record["uploads"] = [upload_api(team, record["project"], f) for f in args.upload]
             save(run_dir, record)
-            past = rt.request("conversation.history", **scope, after_seq=None)
-            if any(r.get("kind") == "user" for r in past.get("records", [])):
-                raise RuntimeError("the chat already has a message: nothing was sent")
-            rt.request("conversation.say", **scope, message_id=message_id, text=brief,
-                       settings={"model": args.model, "reasoning_effort": args.effort})
-            record.update(message_id=message_id, sent_at=stamp())
+            record["session"] = call("chat_create", {"team": team, "project": record["project"],
+                                                     "title": args.session})["session"]
             save(run_dir, record)
-            rt.request("conversation.ensure", **scope)
-            rt.request("sessions.create", **scope, model=args.model, reasoning_effort=args.effort)
-            record["started_at"] = stamp()
+            try:
+                record["message_id"] = say(record, brief, args.effort)
+            except Exception:
+                found = sent_message(record, brief)  # an answer lost on the way: the brief may be in the chat
+                if found is None:
+                    raise
+                record["message_id"] = found
+            record.update(sent_at=stamp(), started_at=stamp())
             save(run_dir, record)
-        finally:
-            rt.close()
     except Exception as error:
         if "sent_at" in record:
             # The brief went out: the agent may be running. Keep the slot; `wait` or `stop` frees it, and
@@ -600,8 +757,8 @@ def launch(args):
     if code:
         return code
     guard = None if args.no_guard else start_guard(run_dir)
-    print(json.dumps({**{k: record[k] for k in ("project", "session", "model", "effort", "sent_at",
-                                                "max_input_tokens", "runtime")},
+    print(json.dumps({**{k: record.get(k) for k in ("project", "session", "model", "effort", "sent_at",
+                                                    "max_input_tokens", "route", "runtime")},
                       "launch_check": record["launch_check"]["result"], "guard_pid": guard}))
     if record["launch_check"]["result"] == "pending":
         print(f"vm_worker: launch check pending ({record['launch_check']['detail']}): `wait` finishes it",
@@ -609,7 +766,37 @@ def launch(args):
     return 0
 
 
+def send_by_runtime(run_dir, record, args, brief):
+    """The launch through the web app's runtime protocol (`--route runtime`)."""
+    scope = {"project": record["project"], "session": args.session}
+    message_id = f"u-{uuid.uuid4()}"
+    rt = Runtime(record["team"])
+    record["runtime"] = rt.version
+    try:
+        record["uploads"] = [upload(rt, record["project"], f) for f in args.upload]
+        save(run_dir, record)
+        past = rt.request("conversation.history", **scope, after_seq=None)
+        if any(r.get("kind") == "user" for r in past.get("records", [])):
+            raise RuntimeError("the chat already has a message: nothing was sent")
+        rt.request("conversation.say", **scope, message_id=message_id, text=brief,
+                   settings={"model": args.model, "reasoning_effort": args.effort})
+        record.update(message_id=message_id, sent_at=stamp())
+        save(run_dir, record)
+        rt.request("conversation.ensure", **scope)
+        rt.request("sessions.create", **scope, model=args.model, reasoning_effort=args.effort)
+        record["started_at"] = stamp()
+        save(run_dir, record)
+    finally:
+        rt.close()
+
+
 def interrupt(record):
+    """Interrupt the chat's turn: `chat_stop` (background Ultramath runs left alone), or the runtime's
+    `sessions.interrupt` for a run launched with `--route runtime`."""
+    if record.get("route") != "runtime":
+        call("chat_stop", {"team": record["team"], "project": record["project"], "session": record["session"],
+                           "stop_ultramath": False})
+        return
     rt = Runtime(record["team"], wake=False)
     try:
         rt.request("sessions.interrupt", project=record["project"], session=record["session"])
@@ -628,20 +815,40 @@ def command(arguments):
     return json.dumps(arguments)
 
 
+def reminder(r):
+    """The platform can add reminder records to an idle chat after a turn finishes."""
+    return str(r.get("kind") or "").startswith("reminder")
+
+
+def turn_records(recs):
+    """The records of the chat's turns, its reminder records left out."""
+    return [r for r in recs if not reminder(r)]
+
+
+def turn_ended(recs):
+    """The kind of the record that ended the chat's latest turn (`turn_complete` or `interrupted`), or None while
+    it runs: the last record after the last user message, reminder records left out."""
+    last_user = max((i for i, r in enumerate(recs) if r.get("kind") == "user"), default=None)
+    after = turn_records(recs[last_user:]) if last_user is not None else []
+    kind = after[-1].get("kind") if after else None
+    return kind if kind in ("turn_complete", "interrupted") else None
+
+
 def state(record, loop, run_dir=None, recs=None):
     if recs is None:
         recs = history(record["team"], record["project"], record["session"])
     if run_dir is not None:
         save_usage(run_dir, record, recs)
+    # Indices are those of the whole history, reminder records included, as `turns` keeps them in run.json.
     last_user = max((i for i, r in enumerate(recs) if r.get("kind") == "user"), default=None)
     after = recs[last_user:] if last_user is not None else []
-    done = bool(after) and after[-1].get("kind") in ("turn_complete", "interrupted")
+    ended = turn_ended(recs)
     cmds = [command(r.get("arguments")) for r in after if r.get("kind") == "tool_call"]
     looping = len(cmds) >= loop and len(set(cmds[-loop:])) == 1
     # The run's own model use: the team quota also counts the team's other activity.
     calls = [r for r in recs if r.get("kind") == "model_call"]
-    return {"records": len(recs), "done": done, "last_user": last_user,
-            "interrupted": bool(after) and after[-1].get("kind") == "interrupted", "tool_calls": len(cmds),
+    return {"records": len(recs), "done": ended is not None, "last_user": last_user,
+            "interrupted": ended == "interrupted", "tool_calls": len(cmds),
             "model_calls": len(calls), "input_tokens": sum(r.get("input_tokens") or 0 for r in calls),
             "output_tokens": sum(r.get("output_tokens") or 0 for r in calls),
             "loop": cmds[-1][:80] if looping else None}
@@ -660,7 +867,7 @@ def save_usage(run_dir, record, recs):
             row["input_tokens"] += r.get("input_tokens") or 0
             row["output_tokens"] += r.get("output_tokens") or 0
     usage = {"model": record.get("model"), "by_effort": by_effort, "observed_at": stamp(),
-             "complete": bool(recs) and recs[-1].get("kind") in ("turn_complete", "interrupted")}
+             "complete": turn_ended(recs) is not None}
     write_json(Path(run_dir) / "usage.json", usage)
 
 
@@ -723,7 +930,8 @@ def launch_verdict(record, recs):
     served = {"model": model_call.get("served_by"), "reasoning_effort": model_call.get("reasoning_effort")}
     if served != asked:
         return "mismatch", f"the first model call ran {served}, not {asked}"
-    return "ok", f"brief, model and effort as sent (runtime {record.get('runtime')})"
+    return "ok", ("brief, model and effort as sent" + (f" (runtime {record.get('runtime')})"
+                                                       if record.get("route") == "runtime" else ""))
 
 
 PENDING_MINUTES = 10  # a launch still unconfirmed this long after the brief was sent has failed
@@ -737,8 +945,10 @@ def minutes_since(when):
 
 
 def launch_alert(record, detail):
-    return (f"launch check failed on runtime {record.get('runtime')}: {detail}; the runtime protocol may have "
-            f"changed: use the browser route until vm_worker.py is updated")
+    where = (f"on runtime {record.get('runtime')}" if record.get("route") == "runtime"
+             else "on the documented route")
+    return (f"launch check failed {where}: {detail}; the chat's records may have changed: use the browser "
+            f"route until vm_worker.py is updated")
 
 
 def verify_launch(run_dir, record, seconds, pause=5):
@@ -815,6 +1025,10 @@ def wait(args):
     if args.follow_up and not record.get("turns") and not record.get("awaiting_follow_up"):
         print("vm_worker: no earlier turn was followed by `wait`: run it without --follow-up", file=sys.stderr)
         return 1
+    send = getattr(args, "send", None)
+    if send is not None and (not args.follow_up or not Path(send).is_file()):
+        print("vm_worker: --send needs --follow-up and an existing file: nothing sent", file=sys.stderr)
+        return 1
     if not getattr(args, "guard", False) and not args.follow_up:
         code = attach(args, record)
         if code is not None:
@@ -837,7 +1051,9 @@ def wait(args):
 
 def follow(args, record):
     max_tokens = args.max_input_tokens or record.get("max_input_tokens", DEFAULT_MAX_INPUT_TOKENS)
-    floor = args.floor_percent if args.floor_percent is not None else record.get("floor_percent", 5)
+    floor = record.get("floor_percent", 5)
+    # Legacy runs without a recorded stop now stop at 2% like the others.
+    stop = args.stop_percent if args.stop_percent is not None else min(record.get("stop_percent", 2), floor)
     deadline = time.monotonic() + 60 * args.max_minutes
     turns = record.setdefault("turns", [])
     awaiting = record.get("awaiting_follow_up")
@@ -848,6 +1064,23 @@ def follow(args, record):
         else:
             # The caps of a follow-up count from now: the earlier turns already spent their own.
             arrived = now["last_user"] is not None and now["last_user"] > turns[-1]["user_index"]
+            send = getattr(args, "send", None)
+            if send is not None and arrived:
+                print("vm_worker: a follow-up message is already in the chat: nothing sent; follow it with "
+                      "`wait --follow-up` without --send", file=sys.stderr)
+                return 1
+            if not arrived:  # a follow-up is new work: none below the floor, as for a launch
+                # `delete`'s cleanup follow-up frees the shared disk for a few cheap calls: it goes down to the stop.
+                limit, what = (stop, "stop") if getattr(args, "cleanup", False) else (floor, "floor")
+                try:
+                    left = retry(lambda: weekly_remaining(record["team"]), pause=args.poll)
+                except Exception as error:
+                    print(f"vm_worker: quota unreadable ({error}): no follow-up; send nothing", file=sys.stderr)
+                    return 4
+                if left < limit:
+                    print(f"vm_worker: {left:.2f}% of the team's weekly quota remains, below the {limit}% "
+                          f"{what}: no follow-up; send nothing", file=sys.stderr)
+                    return 7
             awaiting = record["awaiting_follow_up"] = {"after_user_index": turns[-1]["user_index"],
                                                        "since": stamp(), "input_tokens": now["input_tokens"]}
             save(args.run_dir, record)  # before the slot: a run awaiting its follow-up counts as live
@@ -862,6 +1095,21 @@ def follow(args, record):
             if arrived and live >= cap:
                 print(f"vm_worker: the follow-up message had already arrived with {live} other VM workers "
                       f"running (cap {cap}): its turn runs above the cap", file=sys.stderr)
+            if send is not None:
+                text, effort = Path(send).read_text(), getattr(args, "effort", None) or record["effort"]
+                try:
+                    message_id = say(record, text, effort)
+                except Exception as error:
+                    message_id = sent_message(record, text)  # an answer lost on the way: it may be in the chat
+                    if message_id is None:
+                        del record["awaiting_follow_up"]
+                        release_slot(record)
+                        save(args.run_dir, record)
+                        print(f"vm_worker: the follow-up could not be sent ({str(error)[:160]}): nothing sent",
+                              file=sys.stderr)
+                        return 1
+                awaiting.update(message_id=message_id, model=record["model"], effort=effort, sent_at=stamp())
+                save(args.run_dir, record)
     base = {"input_tokens": awaiting["input_tokens"] if awaiting else 0}
     turn, quota_misses, history_misses = None, 0, 0
     while True:
@@ -884,16 +1132,29 @@ def follow(args, record):
                                       finished=bool(st.get("done")))
             if verdict == "pending" and minutes_since(record.get("sent_at")) > PENDING_MINUTES:
                 return end_with_alert(args.run_dir, record, (
-                    f"launch not confirmed {PENDING_MINUTES} minutes after the brief was sent, on runtime "
-                    f"{record.get('runtime')}: {detail}; check the chat in the web app before relaunching"),
+                    f"launch not confirmed {PENDING_MINUTES} minutes after the brief was sent"
+                    + (f", on runtime {record.get('runtime')}" if record.get("route") == "runtime" else "")
+                    + f": {detail}; check the chat in the web app before relaunching"),
                     5, st, finished=bool(st.get("done")))
         user = st.get("last_user")
         if turn is None and user is not None:
             if awaiting is not None:
                 if user > awaiting["after_user_index"]:  # the follow-up message has arrived
                     turn = {"user_index": user, "followed_from": awaiting["since"], **base}
+                    sent = awaiting.get("message_id")
+                    if sent:
+                        turn["message_id"] = sent
                     turns.append(turn)
                     del record["awaiting_follow_up"]
+                    if sent:  # sent by --send: the chat must record it with the model and effort asked
+                        got = recs[user]
+                        asked = {"model": awaiting["model"], "reasoning_effort": awaiting["effort"]}
+                        settings = got.get("settings") if isinstance(got.get("settings"), dict) else {}
+                        recorded = {k: settings.get(k) for k in asked}
+                        if got.get("id") != sent or recorded != asked:
+                            return end_with_alert(args.run_dir, record, (
+                                f"follow-up check failed: the chat's message {str(got.get('id'))[:40]!r} records "
+                                f"{recorded}, not {sent!r} with {asked}"), 5, st, finished=bool(st.get("done")))
                     awaiting = None
             elif turns and turns[-1]["user_index"] == user:
                 turn = turns[-1]  # `wait` started again on the same turn
@@ -919,9 +1180,9 @@ def follow(args, record):
             alert, code = "session history unreadable 3 times: the run cannot be followed", 4
         elif quota_misses >= 3:
             alert, code = "quota unreadable 3 times: budget unknown", 4
-        elif left is not None and left < floor:
-            alert, code = (f"quota floor: {left:.2f}% of the team's weekly quota remains (floor {floor}%); "
-                           f"launch nothing more on Open Math OS until it is back above"), 7
+        elif left is not None and left < stop:
+            alert, code = (f"quota stop: {left:.2f}% of the team's weekly quota remains (stop {stop}%, floor "
+                           f"{floor}%); launch nothing more on Open Math OS until it is back above the floor"), 7
         elif tokens > max_tokens:
             alert, code = f"budget: {tokens} input tokens {since} (cap {max_tokens})", 3
         elif turn is not None and st.get("loop"):
@@ -934,6 +1195,8 @@ def follow(args, record):
                                   finished=turn is None and bool(st.get("done")))
         print(f"{stamp()} running {json.dumps(st)} tokens={tokens}/{max_tokens} "
               f"weekly_remaining={'?' if left is None else f'{left:.1f}%'}"
+              + (f" (below the {floor}% floor: finishing, stopped below {stop}%)"
+                 if left is not None and left < floor else "")
               + ("" if turn is not None else " (waiting for the follow-up message)"), flush=True)
         time.sleep(args.poll)
 
@@ -987,10 +1250,21 @@ def fetch(args):
                     printed[name] = m.group(1)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    rt = Runtime(record["team"], wake=True)  # the VM often sleeps again before the handoff is fetched
+    team, project, rt = record["team"], record["project"], None
     try:
+        # The VM often sleeps again before the handoff is fetched: wake it first.
+        if record.get("route") == "runtime":
+            rt = Runtime(team, wake=True)
+            listing = lambda: [e["name"] for e in rt.request("files.list", dir=project, path="handoff")
+                               .get("entries", []) if e.get("kind") == "file"]
+            get = lambda name: download(rt, project, f"handoff/{name}")
+        else:
+            wake_api(team)
+            listing = lambda: [e["name"] for e in list_files(team, project, "handoff") if e.get("type") == "file"]
+            get = lambda name: transfer("files_download", {"team": team, "project": project,
+                                                           "path": f"handoff/{name}"})
         try:
-            listing = rt.request("files.list", dir=record["project"], path="handoff")
+            names = listing()
         except RuntimeError as error:
             if "no such file" not in str(error):
                 raise
@@ -998,23 +1272,163 @@ def fetch(args):
                                        "for instance at a cap): send a follow-up asking the agent to copy its "
                                        "owned files and log into handoff/ and print them, then fetch again"}))
             return 1
-        names = [e["name"] for e in listing.get("entries", []) if e.get("kind") == "file"]
         report = {}
         for name in names:
             if (not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "\\" in name
                     or (out_dir / name).is_symlink()):
                 report[str(name)] = {"error": "unsafe file name, not downloaded", "match": False}
                 continue
-            data = download(rt, record["project"], f"handoff/{name}")
+            data = get(name)
             target = out_dir / name
             target.write_bytes(data)
             digest = hashlib.sha256(data).hexdigest()
             report[name] = {"bytes": len(data), "sha256": digest, "printed_sha256": printed.get(name),
                             "match": None if name not in printed else printed[name] == digest}
     finally:
-        rt.close()
+        if rt is not None:
+            rt.close()
+    verified = bool(report) and all(r["match"] is not False for r in report.values())
+    # What `delete` checks: a verified fetch of the chat's final state (no turn record since, the turn ended);
+    # the platform's reminder records, added to an idle chat, are not counted.
+    record["fetch"] = {"at": stamp(), "out": str(out_dir.resolve()), "files": len(report), "verified": verified,
+                       "turn_records": len(turn_records(recs)), "chat_done": turn_ended(recs) is not None}
+    save(args.run_dir, record)
     print(json.dumps(report, indent=1))
-    return 0 if report and all(r["match"] is not False for r in report.values()) else 1
+    return 0 if verified else 1
+
+
+def cleanup_printed(recs):
+    """The path of the last `CLEANUP DONE <path>` line printed in the chat's latest turn (after its last user
+    message), in a tool's output or the agent's text, or None. The commands of tool calls are not read, nor the
+    messages sent, which name the line with a placeholder. Any record with a string `text` but a tool call counts
+    as the agent's text: `session_history` does not document that record's kind."""
+    last_user = max((i for i, r in enumerate(recs) if r.get("kind") == "user"), default=-1)
+    found = None
+    for r in recs[last_user + 1:]:
+        if r.get("kind") == "tool_result":
+            text = tool_output(r)[0]
+        elif r.get("kind") != "tool_call" and isinstance(r.get("text"), str):
+            text = r["text"]
+        else:
+            continue
+        found = ([m.group(1) for m in CLEANUP_DONE.finditer(text)] or [found])[-1]
+    return found
+
+
+def confirm_cleanup(args, record, recs, last_user):
+    """`delete`'s check that the run deleted its workspace on the VM: (record, recs, 0) to go on, or an exit code,
+    nothing deleted. Without a `CLEANUP DONE` line in the latest turn, one cleanup follow-up goes out through `wait`
+    (as `wait --follow-up --send` sends and follows it: floor, slot, model and effort check, caps), then the chat is
+    read again. The outcome goes to run.json as `cleanup`."""
+    def outcome(confirmed, by, **detail):
+        record["cleanup"] = {"confirmed": confirmed, "by": by, "at": stamp(), **detail}
+        save(args.run_dir, record)
+    if args.skip_cleanup:
+        outcome(False, "skipped", detail="--skip-cleanup")
+        print("vm_worker: --skip-cleanup: the run's workspace on the VM was not checked and may remain on the "
+              "shared disk", file=sys.stderr)
+        return record, recs, 0
+    if last_user is None:  # a launch that failed before the brief: no agent ran
+        outcome(False, "skipped", detail="the chat never received a message: no workspace")
+        return record, recs, 0
+    workspace = cleanup_printed(recs)
+    if workspace:
+        asked = recs[last_user].get("text")
+        by = "follow-up" if isinstance(asked, str) and asked.strip() == CLEANUP_TEXT else "run"
+        outcome(True, by, workspace=workspace)
+        return record, recs, 0
+    note = Path(args.run_dir) / "cleanup-follow-up.md"
+    note.write_text(CLEANUP_TEXT + "\n")
+    turns = record.setdefault("turns", [])
+    if not turns or turns[-1].get("user_index") != last_user:
+        # A turn no `wait` followed (`--no-guard`, a message sent in the browser): the follow-up comes after it.
+        turns.append({"user_index": last_user, "followed_from": stamp(), "input_tokens": 0})
+    save(args.run_dir, record)
+    try:
+        wake_vm(record["team"]) if record.get("route") == "runtime" else wake_api(record["team"])
+        with contextlib.redirect_stdout(sys.stderr):  # `wait`'s progress lines: stdout keeps `delete`'s JSON
+            code = wait(argparse.Namespace(
+                run_dir=args.run_dir, follow_up=True, send=str(note), effort=CLEANUP_EFFORT,
+                max_minutes=CLEANUP_MINUTES, max_input_tokens=CLEANUP_INPUT_TOKENS, stop_percent=None, loop=15,
+                poll=CLEANUP_POLL, cleanup=True))
+        detail = f"cleanup follow-up exit {code}"
+    except RuntimeError as error:  # the VM did not wake
+        code, detail = 1, f"no cleanup follow-up: {str(error)[:160]}"
+    record = load(args.run_dir)  # `wait` kept its own copy of run.json
+    recs = history(record["team"], record["project"], record["session"])
+    workspace = cleanup_printed(recs) if turn_ended(recs) else None
+    if workspace:
+        outcome(True, "follow-up", workspace=workspace)
+        return record, recs, 0
+    outcome(False, "follow-up", detail=detail)
+    print(f"vm_worker: the run's workspace on the VM is not confirmed deleted ({detail}; `wait` gives its "
+          f"meaning): nothing deleted. Look at the chat; once the workspace is gone, `fetch` again (a follow-up's "
+          f"turn makes the earlier fetch stale) and `delete`, or `delete --skip-cleanup` for an unreachable VM",
+          file=sys.stderr)
+    return record, recs, 6 if code == 6 else CLEANUP_EXIT
+
+
+def delete(args):
+    """Move the run's project to the team's trash (`project_delete`), after confirming that the run deleted its
+    workspace on the VM (`confirm_cleanup`) and saving the chat's transcript and the whole project as a zip
+    (`project_download`): nothing is deleted when the cleanup is unconfirmed (exit 10) or either cannot be saved.
+
+    Refused while the chat runs or awaits a follow-up, and, unless --unfetched, without a verified `fetch` made
+    after the chat's last turn ended (no record since). A chat that never received a message (a launch that
+    failed before the brief) counts as finished, with no workspace. Only the project this run created, by its
+    name and display name, is ever named. The owner can take it back with `restore`, or delete it for good in
+    the web app 14 days later at the earliest; this script never does."""
+    record = load(args.run_dir)
+    if record.get("project_state") == "trash":
+        print(json.dumps({"project": record.get("display_name"), "state": "trash", "note": "already in the trash"}))
+        return 0
+    if "awaiting_follow_up" in record:
+        raise RuntimeError("a follow-up is awaited: run `wait` until its turn ends, or `stop`, first")
+    recs = history(record["team"], record["project"], record["session"])
+    st = state(record, 15, args.run_dir, recs)
+    if not st["done"] and st["last_user"] is not None:
+        raise RuntimeError("the chat is still running: wait for its turn to end, or `stop` it, first")
+    done = record.get("fetch") or {}
+    if not args.unfetched and not (done.get("verified") and done.get("chat_done")
+                                   and done.get("turn_records") == len(turn_records(recs))):
+        raise RuntimeError("no verified `fetch` of the chat's final state: run `fetch` again (or pass --unfetched "
+                           "for a run abandoned without a handoff)")
+    found = [p for p in projects(record["team"]) if p.get("name") == record["project"]]
+    if len(found) != 1 or found[0].get("display_name") != record.get("display_name"):
+        raise RuntimeError(f"project {record['project']} ({record.get('display_name')!r}) is not among the team's "
+                           f"projects as this run created it: nothing deleted")
+    record, recs, code = confirm_cleanup(args, record, recs, st["last_user"])
+    if code:
+        return code
+    saved = Path(args.run_dir) / "history.json"  # the trash, then a purge, take the transcript off the platform
+    write_json(saved, recs)
+    archive = Path(args.run_dir) / "project.zip"
+    ticket = call("project_download", {"team": record["team"], "project": record["project"]})["ticket"]
+    data = transfer(f"project_zip?ticket={quote(ticket, safe='')}", method="GET")  # once, within 30 s
+    tmp = archive.with_name(f".{archive.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    if not zipfile.is_zipfile(tmp):
+        tmp.unlink()
+        raise RuntimeError("the project's zip could not be read back: nothing deleted")
+    os.replace(tmp, archive)
+    answer = call("project_delete", {"team": record["team"], "project": record["project"]})
+    record.update(project_state=answer.get("state"), trashed_at=stamp())
+    release_slot(record)
+    save(args.run_dir, record)
+    print(json.dumps({"project": record.get("display_name"), "state": answer.get("state"),
+                      "transcript": str(saved), "records": len(recs), "zip": str(archive),
+                      "zip_bytes": len(data), "cleanup": record["cleanup"]}))
+    return 0 if answer.get("state") in ("trash", "deleting", "deleted") else 1
+
+
+def restore(args):
+    """Take the run's project back out of the trash (`project_restore`)."""
+    record = load(args.run_dir)
+    answer = call("project_restore", {"team": record["team"], "project": record["project"]})
+    record.update(project_state=answer.get("state"), restored_at=stamp())
+    save(args.run_dir, record)
+    print(json.dumps({"project": record.get("display_name"), "state": answer.get("state")}))
+    return 0 if answer.get("state") == "active" else 1
 
 
 def runtime(args):
@@ -1038,7 +1452,8 @@ def main():
     p = sub.add_parser("launch", help="create a project with training off and start one chat")
     p.add_argument("--run-dir", required=True)
     p.add_argument("--display-name", required=True, help="new project name, unique in the team")
-    p.add_argument("--session", required=True, help="chat name: a-z, 0-9, dot, dash, underscore")
+    p.add_argument("--session", required=True,
+                   help="the chat's title (its name on --route runtime): a-z, 0-9, dot, dash, underscore")
     p.add_argument("--brief", required=True,
                    help="brief file; {PROJECT_REPO} becomes the agent's path to the new project's folder")
     p.add_argument("--upload", action="append", default=[], metavar="FILE",
@@ -1054,8 +1469,11 @@ def main():
     p.add_argument("--no-guard", action="store_true",
                    help="start no guard: nothing then enforces the run's caps until a `wait` follows it")
     p.add_argument("--floor-percent", type=float, default=5,
-                   help="share of the team's weekly quota left untouched (lower it only on the user's "
-                        "instruction)")
+                   help="launch nothing, and send no follow-up, when less than this share of the team's "
+                        "weekly quota remains (lower it only on the user's instruction)")
+    p.add_argument("--stop-percent", type=float, default=2,
+                   help="interrupt the run when less than this share remains (at most --floor-percent; "
+                        "lower it only on the user's instruction)")
     p.add_argument("--max-vm-workers", type=int, default=4,
                    help="cap on running VM workers launched by this script, across campaigns")
     p.add_argument("--slots-dir", default="~/.cache/lean-orchestrator/vm-slots",
@@ -1063,6 +1481,9 @@ def main():
     p.add_argument("--verify-seconds", type=float, default=DEFAULT_VERIFY_SECONDS,
                    help="how long `launch` waits for the first model call to check the model and effort "
                         "(default 120); `wait` finishes the check after that")
+    p.add_argument("--route", choices=("api", "runtime"), default="api",
+                   help="api (default): the documented Platform API; runtime: the web app's own runtime "
+                        "protocol (`stop` and `fetch` then use it too)")
     p.add_argument("--team")
     w = sub.add_parser("wait", help="follow the run; interrupt it on a limit")
     w.add_argument("--run-dir", required=True)
@@ -1070,14 +1491,18 @@ def main():
                    help="the run's time limit (default: the launch's, 45 minutes unless set there)")
     w.add_argument("--max-input-tokens", type=int, default=0,
                    help="the run's own input-token cap (default: the launch's)")
-    w.add_argument("--floor-percent", type=float,
+    w.add_argument("--stop-percent", type=float,
                    help="interrupt when less than this share of the team's weekly quota remains "
-                        "(default: the launch's floor)")
+                        "(default: the launch's stop, 2%%)")
     w.add_argument("--loop", type=int, default=15, help="identical tool calls that count as a loop")
     w.add_argument("--poll", type=float, default=60)
     w.add_argument("--follow-up", action="store_true",
-                   help="run right after sending a follow-up: wait for that message, then follow its "
-                        "turn, with the caps counted from now")
+                   help="follow a follow-up's turn, with the caps counted from now: send it with --send, or "
+                        "wait for a message sent in the browser")
+    w.add_argument("--send", metavar="FILE",
+                   help="with --follow-up: send FILE's text to the chat, with the launch's model and effort, once "
+                        "the floor and the slot allow it")
+    w.add_argument("--effort", help="with --send: the follow-up's effort (default: the launch's)")
     w.add_argument("--guard", action="store_true",
                    help="the guard `launch` starts: follow the run and leave its exit code for `wait`")
     s = sub.add_parser("stop", help="interrupt the run")
@@ -1088,6 +1513,18 @@ def main():
     f = sub.add_parser("fetch", help="download the handoff/ folder and check the printed SHA-256")
     f.add_argument("--run-dir", required=True)
     f.add_argument("--out", required=True)
+    d = sub.add_parser("delete", help="move the run's project to the team's trash, after saving the chat's "
+                                      "transcript; refused before a verified fetch of its final state; first "
+                                      "confirms the workspace's cleanup on the VM (a `CLEANUP DONE` line, or a "
+                                      "cleanup follow-up at effort low, up to 10 minutes; exit 10 unconfirmed)")
+    d.add_argument("--run-dir", required=True)
+    d.add_argument("--unfetched", action="store_true",
+                   help="allow it without a verified fetch (a run abandoned without a handoff)")
+    d.add_argument("--skip-cleanup", action="store_true",
+                   help="do not check the workspace's cleanup nor send the cleanup follow-up (a run launched "
+                        "before the check, one that failed before creating its workspace, an unreachable VM)")
+    b = sub.add_parser("restore", help="take the run's project back out of the trash")
+    b.add_argument("--run-dir", required=True)
     r = sub.add_parser("runtime", help="print the platform's runtime version and whether this script can "
                                        "drive it; launch nothing")
     r.add_argument("--wake", action="store_true", help="wake the VM if it is asleep")
@@ -1095,7 +1532,7 @@ def main():
     args = parser.parse_args()
     try:
         return {"launch": launch, "wait": wait, "stop": stop, "status": status, "fetch": fetch,
-                "runtime": runtime}[args.action](args)
+                "delete": delete, "restore": restore, "runtime": runtime}[args.action](args)
     except Exit as error:
         print(f"vm_worker: {error}" + ("; use the browser route until vm_worker.py is updated"
                                        if error.code == 5 else ""), file=sys.stderr)

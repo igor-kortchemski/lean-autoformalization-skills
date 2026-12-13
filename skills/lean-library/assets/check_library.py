@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-# Adapted, with modifications, from the repository check and lint report scripts
-# of one of the author's Lean libraries (Apache-2.0).
 """Build every library module, compile the examples, and audit axioms and docstrings.
 
 Copy this file to `scripts/check.py` in the library's repository, set the constants
@@ -37,14 +35,23 @@ module instead, Mathlib's own ones included when Mathlib is a dependency, and pr
 the findings by linter. It exits 0 unless `--strict` is given and a linter reports
 something: a non-blocking CI job uses it without `--strict`, a blocking one with it.
 
+`--jobs N` compiles up to N example files at once (default 1). With 1, the first
+failure stops the check, as before. With more, every example is compiled, each output is
+printed in file order, and the check fails after reporting every failure. The example
+pass is often most of the check's time; choose N so that N Lean processes with the
+examples' imports fit in memory. The
+check prints the time of each step at the end, passed or failed.
+
 The axiom closure does not replay declarations in the kernel; use `lake check` or
 Comparator for that, and search the sources for `debug.skipKernelTC`.
 
-Adapted from the repository check of one of the author's Lean libraries.
+Adapted with modifications from the repository check and lint report scripts
+of one of the author's Lean libraries (Apache-2.0).
 Tested with Lean 4.35.0; older toolchains may need changes.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from collections import Counter
 from pathlib import Path
@@ -52,6 +59,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,6 +72,7 @@ EXAMPLE_OPTIONS = ["-DautoImplicit=false", "-DwarningAsError=true"]
 # -----------------------------------------------------------------------------------
 
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_']*")
+TIMES: dict[str, list[float]] = {}  # seconds per step, for the summary at the end
 
 
 def lean_name(module: str) -> str:
@@ -81,13 +90,57 @@ def modules(package: Path, root: str) -> list[str]:
     return [".".join(p.relative_to(package).with_suffix("").parts) for p in sources]
 
 
-def run(*args: str) -> None:
-    shown = " ".join(args)
-    print("+ " + (shown if len(shown) < 300 else shown[:300] + f" … ({len(args)} arguments)"),
-          flush=True)
+def shown(args: tuple[str, ...]) -> str:
+    text = " ".join(args)
+    return "+ " + (text if len(text) < 300 else text[:300] + f" … ({len(args)} arguments)")
+
+
+def run(*args: str, step: str = "other") -> None:
+    print(shown(args), flush=True)
+    start = time.monotonic()
     done = subprocess.run(args, cwd=ROOT)
+    TIMES.setdefault(step, []).append(time.monotonic() - start)
     if done.returncode != 0:
         raise SystemExit(done.returncode)
+
+
+def run_many(commands: list[tuple[str, ...]], jobs: int, step: str) -> None:
+    """Run independent commands, at most JOBS at a time.
+
+    With JOBS 1 they run one after another and the first failure stops the check. Otherwise each
+    output is printed in order as soon as it and the ones before it are done, and the check fails
+    after every command has run, naming every failure."""
+    if jobs <= 1:
+        for command in commands:
+            run(*command, step=step)
+        return
+
+    def one(command: tuple[str, ...]) -> tuple[tuple[str, ...], subprocess.CompletedProcess, float]:
+        start = time.monotonic()
+        done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        return command, done, time.monotonic() - start
+
+    failed = []
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for command, done, elapsed in pool.map(one, commands):
+            print(shown(command), flush=True)
+            sys.stdout.write(done.stdout)
+            sys.stdout.flush()
+            sys.stderr.write(done.stderr)
+            sys.stderr.flush()
+            TIMES.setdefault(step, []).append(elapsed)
+            if done.returncode != 0:
+                failed.append((command, done.returncode))
+    for command, code in failed:
+        print(f"FAILED (exit {code}): {' '.join(command)}", file=sys.stderr, flush=True)
+    if failed:
+        raise SystemExit(failed[0][1])
+
+
+def report_times(wall: float, jobs: int) -> None:
+    parts = [f"{step} {sum(times):.0f}s ({len(times)})" for step, times in TIMES.items()]
+    print(f"Check timing (jobs={jobs}, wall {wall:.0f}s; steps summed over their commands): "
+          + ", ".join(parts), flush=True)
 
 
 def has_mathlib() -> bool:
@@ -225,25 +278,32 @@ def main() -> int:
                         help="with --lint-report, exit 1 if any linter reports a finding")
     parser.add_argument("--names", metavar="FILE",
                         help="check that the declarations listed in FILE resolve")
+    parser.add_argument("--jobs", type=int, default=1, metavar="N",
+                        help="compile up to N example files at once (default 1); every failure is reported")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     library = args.library
     names = modules(ROOT, library)
     vendored = [m for path, root in VENDORED for m in modules(ROOT / path, root)]
     if args.lint_report:
         return lint_report(names, library, args.strict)
     strict = [] if args.allow_sorry else ["--wfail"]
-    run("lake", "build", *strict, library,
-        *(f"+{lean_name(name)}" for name in names + vendored))
-    lean = ("lake", "env", "lean", *EXAMPLE_OPTIONS)
     examples = example_files(EXAMPLES if args.examples is None else args.examples)
-    for path in examples:
-        run(*lean, str(path))
-    with tempfile.TemporaryDirectory(prefix="library-check-") as temporary:
-        audit = Path(temporary) / "Audit.lean"
-        catalog = read_names(args.names) if args.names else []
-        audit.write_text(audit_source(names + vendored, library, not args.no_doc_lint,
-                                      args.allow_sorry, catalog), encoding="utf-8")
-        run("lake", "env", "lean", str(audit))
+    lean = ("lake", "env", "lean", *EXAMPLE_OPTIONS)
+    start = time.monotonic()
+    try:
+        run("lake", "build", *strict, library,
+            *(f"+{lean_name(name)}" for name in names + vendored), step="build")
+        run_many([(*lean, str(path)) for path in examples], args.jobs, "examples")
+        with tempfile.TemporaryDirectory(prefix="library-check-") as temporary:
+            audit = Path(temporary) / "Audit.lean"
+            catalog = read_names(args.names) if args.names else []
+            audit.write_text(audit_source(names + vendored, library, not args.no_doc_lint,
+                                          args.allow_sorry, catalog), encoding="utf-8")
+            run("lake", "env", "lean", str(audit), step="audit")
+    finally:
+        report_times(time.monotonic() - start, args.jobs)
     print(f"Check passed: {len(names)} library and {len(vendored)} vendored modules, "
           f"{len(examples)} example files.")
     return 0

@@ -12,7 +12,10 @@ and runs the copied check:
 4. `--names` passes on resolving names, fails on a missing one, and reports a name
    that depends on `sorryAx`;
 5. `--names` fails on a listed theorem of a dependency (outside the audited modules)
-   that depends on a forbidden axiom.
+   that depends on a forbidden axiom;
+6. `--jobs 3` passes a clean library and prints the time of each step; with two failing
+   examples among three, `--jobs 2` compiles all three, prints their outputs in file order
+   and names both failures, while the default (one job) stops at the first.
 
     python3 validation/check_library_test.py [--toolchain leanprover/lean4:v4.35.0]
 """
@@ -89,6 +92,26 @@ def main() -> int:
         code, out = check(roots["clean"])
         expect("clean library with an unimported module passes",
                code == 0 and "Check passed: 3 library" in out, out)
+        code, out = check(roots["clean"], "--jobs", "3")
+        expect("--jobs 3 passes a clean library and prints the time of each step",
+               code == 0 and "Check passed: 3 library" in out and "Check timing (jobs=3" in out
+               and "examples " in out and "audit " in out, out)
+
+        failing = Path(temporary) / "failing"
+        make_project(failing, args.toolchain, "")
+        (failing / "ToyTest/A.lean").write_text("import Toy.Basic\nexample : 1 = 1 := Toy.one\n")
+        (failing / "ToyTest/B.lean").write_text("example : 1 = 2 := rfl\n")
+        (failing / "ToyTest/C.lean").write_text("example : 2 = 3 := rfl\n")
+        code, out = check(failing, "--jobs", "2")
+        order = [out.find(f"ToyTest/{name}.lean") for name in ("A", "B", "C", "Use")]
+        expect("--jobs 2 compiles every example, in order, and names every failure",
+               code != 0 and out.count("FAILED (exit") == 2 and "B.lean" in out and "C.lean" in out
+               and all(i >= 0 for i in order) and order == sorted(order)
+               and "Check timing (jobs=2" in out and "Check passed" not in out, out)
+        code, out = check(failing)
+        expect("one job stops at the first failing example",
+               code != 0 and "ToyTest/B.lean" in out and "ToyTest/C.lean" not in out
+               and "FAILED (exit" not in out, out)
 
         code, out = check(roots["sorry"])
         expect("sorry fails without --allow-sorry", code != 0, out)

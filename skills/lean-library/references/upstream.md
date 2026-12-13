@@ -42,6 +42,8 @@ and [review rubrics](https://github.com/TauCetiProject/TauCetiReview/tree/main/r
   compatibility layer, and takes one topic per pull request.
 - It does not automatically move its material into Mathlib, and a Mathlib
   candidate cannot depend on Tau Ceti.
+- Writing, checking and filing a roadmap, from this library or otherwise, is
+  described in the roadmap contribution guide above.
 
 ## Preparing a contribution
 

@@ -12,19 +12,35 @@ stderr in its own file, and the final message in `result.md`. It records the
 process identity in `process.json`, writes `exit-status` atomically when the
 worker ends, records in `settings.json` the model, effort and usage confirmed
 from the Codex session log (for a resumed session, only the part this attempt
-added), and exits with the worker's own code. With
+added), and exits with the worker's own code. Codex's web search is off. On
+Linux, the read-only and workspace-write sandboxes also forbid reading the keys
+and logins in `DENY_READ`, its globs expanded at launch into the files they
+match (the paths passed are recorded as `deny_read` in `settings.json`). With
 `--max-minutes`, it stops the worker and its builds when the limit is reached
 and exits with 124; with `--provider openmathos` the limit is 45 minutes unless
-`--max-minutes` says otherwise (0: none), since Kimi can loop on a no-op. `--cd` sets
+`--max-minutes` says otherwise (0: none), since Kimi can loop on a no-op. Time
+spent waiting at a build gate does not count: the launcher names a file in
+`LEAN_GATE_WAIT_FILE`, where a gate such as `lean-build` notes each wait, and at
+the limit it extends the deadline by the waited time (the union of the waits,
+one still open counting while its process lives), by at most the limit itself.
+`settings.json` records `gate_wait_seconds` and `time_limit_extended_by`, and
+the waits are copied to `gate-waits.jsonl`. An editing worker that changed no
+file in its working directory's Git tree and whose final message is under 300
+bytes, having ended by itself (not at the time limit or a quota stop), is
+reported as a void result (`void_result`, and a warning), with its own exit
+code: retry it once. A build that is killed while it waits at the gate counts
+only while its process lived and was seen. `--cd` sets
 the worker's working directory, such as its Git worktree; the attempt directory
 can live elsewhere. `--provider openmathos` sends the model calls to Open Math
 OS with the key in `OPENMATHOS_API_KEY`, or else in the macOS Keychain item of
-that name, instead of the logged-in OpenAI account. With that provider the launcher
+that name, or else in `~/.config/lean-orchestrator/openmathos.env` (mode 600, as
+on Linux), instead of the logged-in OpenAI account. With that provider the launcher
 reads the team's weekly Open Math OS quota with `openmathos_quota.py` before
-starting, and every `--quota-poll` minutes while the worker runs: it launches
-nothing, or stops the worker and its builds, when less than `--floor-percent`
-(5%) of the quota remains or when the quota cannot be read (three readings in a
-row while running), and exits with 75. Without a provider, when an accounts file
+starting, and every `--quota-poll` minutes while the worker runs. It launches
+nothing when less than `--floor-percent` (5%) of the quota remains or when the
+quota cannot be read. A running worker may finish below that floor: the launcher
+stops it and its builds only when less than `--stop-percent` (2%) remains or
+when three readings in a row fail. Both cases exit with 75. Without a provider, when an accounts file
 lists several Codex accounts (see `codex_quota.py`), `--account auto` (the
 default) runs the worker under the `CODEX_HOME` of the eligible account with the
 most weighted headroom above its quota floors, and `--account NAME` under that
@@ -43,14 +59,17 @@ and every descendant, including Lake and Lean builds, before returning; a
 descendant stays tracked until it exits, even when its parent dies first. It
 signals nothing it cannot attribute to the attempt. All three print JSON.
 Exit codes: `launch` returns the worker's own code, 124 at the time limit, 75 at
-a quota floor (Open Math OS, or every Codex account), 2 when a check before the start fails or the
+a quota floor (Open Math OS, or every Codex account) or at the Open Math OS stop, 2 when a check before the start fails or the
 launch cannot be recorded (the worker is then stopped), and 126 or
 127 when the Codex executable cannot run; `cancel` returns 0
 when nothing of the attempt remains, 2 when processes survive, 3 when it cannot
 verify the attempt. Standard library only.
 """
 import argparse
+import contextlib
 from datetime import datetime, timezone
+import glob
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -61,6 +80,11 @@ import sys
 import time
 
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
+# Protect SSH keys and local credentials from worker commands. Codex reads its own login outside the sandbox.
+# On Linux, resolve matching paths at launch so Codex does not walk the filesystem for every command.
+# A login directory created after launch is covered on the next launch.
+DENY_READ = ("~/.ssh", "~/.config/lean-orchestrator", "~/.config/claude-*", "~/.config/gh", "~/.gemini",
+             "~/.codex*/auth.json", "~/.claude*/.credentials.json")
 
 # Other inference providers, defined on the command line so that the user's
 # config.toml stays unchanged and --ignore-user-config still applies. The key
@@ -78,6 +102,11 @@ PROVIDERS = {
 # The time limit when --max-minutes is not given, per provider (Kimi can loop on a no-op). Kept apart
 # from PROVIDERS, every key of which is passed to Codex.
 DEFAULT_MAX_MINUTES = {"openmathos": 45}
+# Where the build gate notes its waits (LEAN_GATE_WAIT_FILE): under /tmp, which Codex's workspace-write sandbox
+# may write, as it writes lean-build's semaphore.
+GATE_WAIT_DIR = Path(os.environ.get("LEAN_GATE_WAIT_DIR", "/tmp/lean-gate-wait"))
+# A final message shorter than this, with no file changed, is a void result.
+VOID_RESULT_BYTES = 300
 
 # Appended to every first brief (unless --no-footer): the rules every attempt needs, so that no brief omits them.
 FOOTER = {
@@ -94,6 +123,8 @@ Standard rules of every attempt (appended by the launcher):
 - Put your helper lemmas in a namespace named after your node, or make them `private`, so that no name clashes
   with another worker's. Leave no `#print`, `#eval`, `#check` or `#exit` in library files: probes go in scratch
   files.
+- Your modules must compile without warnings, since the seal runs `lake build --wfail`: fix deprecations,
+  unused `simp` arguments and linter warnings before you hand back.
 - Run only the checks this brief grants, one at a time; a build waiting on a compile gate is normal. Return any
   further check you need instead of running it.
 - Do not spawn agents or launch another model process, and do not wait for a human reply.
@@ -278,15 +309,32 @@ def next_attempt(task_dir):
     raise RuntimeError(f"could not create a new attempt in {task_dir}")
 
 
-def keychain_secret(service):
-    """The macOS Keychain password stored under SERVICE for this user, or None."""
+KEY_FILE = "~/.config/lean-orchestrator/openmathos.env"  # mode 600, one NAME=value line per key
+
+
+def stored_secret(name):
+    """NAME from the macOS Keychain item of that name, else from the user's KEY_FILE (a Linux machine, or a
+    Mac without the item) when no one else can read it, or None. The value is never printed."""
     try:
-        found = subprocess.run(["security", "find-generic-password", "-a",
-                                os.environ.get("USER", ""), "-s", service, "-w"],
-                               capture_output=True, text=True)
+        found = subprocess.run(["security", "find-generic-password", "-a", os.environ.get("USER", ""),
+                                "-s", name, "-w"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    except OSError:
+        pass
+    path = Path(KEY_FILE).expanduser()
+    try:
+        if path.stat().st_mode & 0o077:
+            print(f"{path} is readable by others: ignored (chmod 600 it)", file=sys.stderr)
+            return None
+        lines = path.read_text().splitlines()
     except OSError:
         return None
-    return found.stdout.strip() if found.returncode == 0 else None
+    for line in lines:
+        key, sep, value = line.strip().removeprefix("export ").partition("=")
+        if sep and key.strip() == name and value.strip().strip("'\""):
+            return value.strip().strip("'\"")
+    return None
 
 
 def fail(message, code=2, **extra):
@@ -371,23 +419,48 @@ def pick_account(args):
     return account, None
 
 
+def deny_read_enforced():
+    return sys.platform.startswith("linux")
+
+
+def deny_read_paths():
+    """DENY_READ with `~` expanded and each glob replaced by the files it matches now, sorted, without duplicates."""
+    paths = []
+    for entry in DENY_READ:
+        path = os.path.expanduser(entry)
+        paths += sorted(glob.glob(path)) if glob.has_magic(path) else [path]
+    return list(dict.fromkeys(paths))
+
+
+def sandbox_options(args):
+    """The sandbox part of the command. `--sandbox` (or `sandbox_mode` on a resume) replaces a permission profile
+    entirely, so on Linux read-only and workspace-write go through a profile extending Codex's built-in one with
+    DENY_READ unreadable (as plain paths, kept in `args.deny_read_paths`); danger-full-access, and every sandbox
+    elsewhere, keep the plain mode."""
+    if args.dangerously_bypass_approvals_and_sandbox:
+        return ["--dangerously-bypass-approvals-and-sandbox"]
+    if args.sandbox != "danger-full-access" and deny_read_enforced():
+        base = ":read-only" if args.sandbox == "read-only" else ":workspace"
+        args.deny_read_paths = deny_read_paths()
+        denied = ", ".join(f'{json.dumps(p)}="none"' for p in args.deny_read_paths)
+        return ["-c", 'default_permissions="worker"', "-c", f'permissions.worker.extends="{base}"',
+                "-c", f"permissions.worker.filesystem={{{denied}}}"]
+    return ["-c", f'sandbox_mode="{args.sandbox}"'] if args.resume else ["--sandbox", args.sandbox]
+
+
 def build_command(args, attempt):
     cmd = [args.codex, "exec"]
     if args.resume:
         cmd.append("resume")
-    cmd += ["--model", args.model, "-c", f'model_reasoning_effort="{args.effort}"',
+    # No web search: the sandbox already keeps the worker's commands off the network.
+    cmd += ["--model", args.model, "-c", f'model_reasoning_effort="{args.effort}"', "-c", 'web_search="disabled"',
             "--disable", "multi_agent", "--disable", "multi_agent_v2", "--json",
             "--output-last-message", str(attempt / "result.md")]
     if args.provider:
         cmd += ["-c", f'model_provider="{args.provider}"']
         for key, value in PROVIDERS[args.provider].items():
             cmd += ["-c", f"model_providers.{args.provider}.{key}={json.dumps(value)}"]
-    if args.dangerously_bypass_approvals_and_sandbox:
-        cmd.append("--dangerously-bypass-approvals-and-sandbox")
-    elif args.resume:
-        cmd += ["-c", f'sandbox_mode="{args.sandbox}"']
-    else:
-        cmd += ["--sandbox", args.sandbox]
+    cmd += sandbox_options(args)
     if args.skip_git_repo_check:
         cmd.append("--skip-git-repo-check")
     if args.ignore_user_config:
@@ -482,6 +555,70 @@ def session_settings(attempt, model, effort, resumed_from=None, home=None):
     return info
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError, ValueError):
+        return isinstance(pid, int) and pid > 0
+    return True
+
+
+def gate_waited(path, since, now):
+    """Seconds spent waiting at a build gate between SINCE and NOW (epoch seconds), from the gate's notes in PATH.
+
+    A gate writes {"pid": P, "asked": T0} when a build asks for a slot and {"pid": P, "asked": T0, "admitted": T1}
+    when it gets one. The waits are counted once where they overlap; a wait not yet admitted counts until NOW
+    while its process lives.
+    """
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return 0.0
+    asked, admitted = set(), {}
+    for line in lines:
+        try:
+            note = json.loads(line)
+            key = (note.get("pid"), float(note["asked"]))
+            if "admitted" in note:
+                admitted[key] = float(note["admitted"])
+            else:
+                asked.add(key)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # a partial line, or not a note
+    spans = [(t0, t1) for (_, t0), t1 in admitted.items()]
+    spans += [(t0, now) for pid, t0 in asked - set(admitted) if isinstance(pid, int) and alive(pid)]
+    total, end = 0.0, since
+    for t0, t1 in sorted((max(t0, since), min(t1, now)) for t0, t1 in spans):
+        if t1 > end:
+            total += t1 - max(t0, end)
+            end = t1
+    return total
+
+
+def tree_state(workdir):
+    """A digest of WORKDIR's Git state (HEAD, changes, untracked files and their content), or None outside Git."""
+    def git(*args):
+        done = subprocess.run(["git", "-C", str(workdir), *args], capture_output=True)
+        if done.returncode != 0:
+            raise OSError(done.stderr.decode(errors="replace"))
+        return done.stdout
+    try:
+        digest = hashlib.sha256(git("rev-parse", "HEAD"))
+        status = git("status", "--porcelain=v1", "-z", "--untracked-files=all")
+        digest.update(status)
+        digest.update(git("diff", "--binary", "HEAD"))
+        top = Path(os.fsdecode(git("rev-parse", "--show-toplevel").strip()))
+        for entry in status.split(b"\0"):
+            if entry.startswith(b"?? "):
+                with contextlib.suppress(OSError):
+                    digest.update(hashlib.sha256((top / os.fsdecode(entry[3:])).read_bytes()).digest())
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
 def time_limit(max_minutes, provider):
     """(minutes, where from): --max-minutes as given (0: no limit), else the provider's default, else none."""
     if max_minutes is not None:
@@ -505,9 +642,9 @@ def launch(args):
     if args.provider:
         name = PROVIDERS[args.provider]["env_key"]
         if not os.environ.get(name):
-            key = keychain_secret(name)
+            key = stored_secret(name)
             if not key:
-                return fail(f"{name} is neither set nor in the macOS Keychain "
+                return fail(f"{name} is neither set, nor in the macOS Keychain, nor in {KEY_FILE} "
                             f"for provider {args.provider}")
             env = {**os.environ, name: key}
     account = None
@@ -521,6 +658,9 @@ def launch(args):
     if args.quota_poll <= 0:
         return fail("--quota-poll must be a positive number of minutes")
     if args.provider == "openmathos":
+        if not 0 <= args.stop_percent <= args.floor_percent:
+            return fail(f"--stop-percent ({args.stop_percent}) must lie between 0 and "
+                        f"--floor-percent ({args.floor_percent})")
         try:
             left = openmathos_remaining()
         except RuntimeError as error:
@@ -529,7 +669,8 @@ def launch(args):
             return fail(f"{left}% of the team's weekly Open Math OS quota remains, below the "
                         f"{args.floor_percent}% floor: nothing launched", QUOTA_FLOOR_EXIT,
                         weekly_remaining_percent=left)
-        quota = {"floor_percent": args.floor_percent, "at_launch": left, "last": left, "stopped": None}
+        quota = {"floor_percent": args.floor_percent, "stop_percent": args.stop_percent,
+                 "at_launch": left, "last": left, "below_floor_at": None, "stopped": None}
     try:
         process_table()  # a worker that cannot be followed or stopped is never started
     except InspectionError as error:
@@ -552,6 +693,17 @@ def launch(args):
     # Only the quota readings need the Open Math OS Platform key, which also controls the
     # user's VM and projects: the worker never gets it (this launcher keeps it for its readings).
     env = {k: v for k, v in (env or os.environ).items() if k != "OPENMATHOS_PLATFORM_KEY"}
+    wait_file = None
+    try:
+        GATE_WAIT_DIR.mkdir(parents=True, exist_ok=True)
+        wait_file = GATE_WAIT_DIR / f"{os.getpid()}-{time.time_ns()}.jsonl"
+        env["LEAN_GATE_WAIT_FILE"] = str(wait_file)
+    except OSError as error:
+        print(f"codex_worker: no gate-wait file ({error}): waits at a build gate count against the limit",
+              file=sys.stderr)
+    # A void result: an editing worker that changed nothing and said almost nothing.
+    before = tree_state(workdir) if args.sandbox != "read-only" else None
+    began_wall = time.time()
     try:
         with open(attempt / "brief.md") as stdin, open(attempt / "events.jsonl", "w") as out, \
                 open(attempt / "stderr.log", "w") as err:
@@ -584,7 +736,9 @@ def launch(args):
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, forward)
     code, timed_out = 1, False
-    deadline = time.monotonic() + 60 * args.max_minutes if args.max_minutes else None
+    limit = 60 * args.max_minutes if args.max_minutes else None
+    began = time.monotonic()
+    deadline = began + limit if limit else None
     poll = 60 * args.quota_poll if quota else None
     next_check = time.monotonic() + poll if poll else None
     try:
@@ -598,11 +752,17 @@ def launch(args):
                 continue
             except subprocess.TimeoutExpired:
                 if deadline is not None and time.monotonic() >= deadline:
+                    # Waits at the build gate do not count: extend by them, by at most the limit itself,
+                    # and look again at least half a minute later.
+                    extended = min(gate_waited(wait_file, began_wall, time.time()), limit) if wait_file else 0
+                    if began + limit + extended > time.monotonic():
+                        deadline = min(max(began + limit + extended, time.monotonic() + 30), began + 2 * limit)
+                        continue
                     timed_out = True  # the time limit
-                elif quota_ok(quota, args.floor_percent) or proc.poll() is not None:
+                elif quota_ok(quota) or proc.poll() is not None:
                     # A worker that ended during the reading keeps its own exit code.
                     if proc.poll() is not None and quota["stopped"]:
-                        quota["below_floor_after_exit"], quota["stopped"] = quota["stopped"], None
+                        quota["stop_after_exit"], quota["stopped"] = quota["stopped"], None
                     next_check = time.monotonic() + poll
                     continue
                 # Stop the worker and its builds, as `cancel` does.
@@ -617,10 +777,27 @@ def launch(args):
             code = proc.wait()
             code = 128 - code if code < 0 else code
         write_atomic(attempt / "exit-status", f"{code}\n")
+    waited = gate_waited(wait_file, began_wall, time.time()) if wait_file else 0.0
+    if wait_file:
+        with contextlib.suppress(OSError):
+            if wait_file.exists():
+                (attempt / "gate-waits.jsonl").write_bytes(wait_file.read_bytes())
+            wait_file.unlink(missing_ok=True)
+    void = None
+    if before is not None and not timed_out and not (quota and quota["stopped"]):  # it ended by itself
+        try:
+            message = (attempt / "result.md").stat().st_size
+        except OSError:
+            message = 0
+        void = tree_state(workdir) == before and message < VOID_RESULT_BYTES
+        if void:
+            print(f"codex_worker: void result: no file changed and a final message of {message} bytes "
+                  f"(retry it once)", file=sys.stderr)
     settings = session_settings(attempt, args.model, args.effort, resumed_from, home)
     settings["requested"]["provider"] = args.provider or "default"
     settings["requested"]["resume"] = args.resume or None
     settings["requested"]["brief_footer"] = footer
+    settings["deny_read"] = getattr(args, "deny_read_paths", None) if 'default_permissions="worker"' in cmd else None
     if account:
         settings["codex_account"] = {"name": account["name"], "codex_home": account["codex_home"],
                                      "weight": account["weight"], "headroom": account["headroom"],
@@ -628,21 +805,29 @@ def launch(args):
     settings["requested"]["max_minutes"] = args.max_minutes or None
     settings["requested"]["max_minutes_from"] = limit_from
     settings["time_limit_reached"] = timed_out
+    settings["gate_wait_seconds"] = round(waited)
+    settings["time_limit_extended_by"] = (round(max(0.0, deadline - began - limit))
+                                          if limit and deadline is not None else 0)
+    settings["void_result"] = void
     if quota:
         settings["openmathos_quota"] = quota
     write_atomic(attempt / "settings.json", json.dumps(settings, indent=2) + "\n")
     print(json.dumps({"attempt_dir": str(attempt), "exit_code": code,
                       "time_limit_reached": timed_out,
+                      **({"gate_wait_seconds": settings["gate_wait_seconds"],
+                          "time_limit_extended_by": settings["time_limit_extended_by"]} if waited >= 1 else {}),
+                      **({"void_result": True} if void else {}),
                       **({"quota_stop": quota["stopped"]} if quota and quota["stopped"] else {}),
                       "result": str(attempt / "result.md"),
                       "settings": {k: settings[k] for k in ("observed", "confirmed", "mismatch")}}))
     return code
 
 
-def quota_ok(quota, floor):
+def quota_ok(quota):
     """Read the Open Math OS quota during a run; False when the worker must stop.
 
-    Three unreadable readings in a row stop it, as a reading below the floor does."""
+    Below the launch floor the worker goes on (the coordinator launches nothing new): only a reading
+    below the stop, or three unreadable readings in a row, stop it."""
     try:
         quota["last"] = openmathos_remaining()
         quota["misses"] = 0
@@ -652,8 +837,14 @@ def quota_ok(quota, floor):
             quota["stopped"] = f"quota unreadable 3 times in a row: {error}"
             return False
         return True
-    if quota["last"] < floor:
-        quota["stopped"] = f"{quota['last']}% of the weekly quota remains, below the {floor}% floor"
+    if quota["last"] < quota["floor_percent"] and quota["below_floor_at"] is None:
+        quota["below_floor_at"] = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        print(f"codex_worker: {quota['last']:.2f}% of the weekly Open Math OS quota remains, below the "
+              f"{quota['floor_percent']}% floor: the worker finishes, stopped only below "
+              f"{quota['stop_percent']}%", file=sys.stderr, flush=True)
+    if quota["last"] < quota["stop_percent"]:
+        quota["stopped"] = (f"{quota['last']}% of the weekly quota remains, below the "
+                            f"{quota['stop_percent']}% stop")
         return False
     return True
 
@@ -798,12 +989,16 @@ def main():
                      help="do not append the standard rules to the brief (for a brief that already has them)")
     run.add_argument("--grace", type=float, default=20)
     run.add_argument("--max-minutes", type=float, default=None,
-                     help="stop the worker and its builds after this many minutes (0: no limit); "
-                          "the launcher then exits with 124. Default: 45 with --provider openmathos, "
-                          "otherwise no limit")
+                     help="stop the worker and its builds after this many minutes (0: no limit), "
+                          "not counting waits at a build gate (by at most as much again); the launcher then "
+                          "exits with 124. Default: 45 with --provider openmathos, otherwise no limit")
     run.add_argument("--floor-percent", type=float, default=5,
-                     help="with --provider openmathos: share of the team's weekly quota left untouched "
-                          "(lower it only on the user's instruction)")
+                     help="with --provider openmathos: launch nothing when less than this share of the "
+                          "team's weekly quota remains (lower it only on the user's instruction)")
+    run.add_argument("--stop-percent", type=float, default=2,
+                     help="with --provider openmathos: stop the running worker and its builds when less "
+                          "than this share remains (at most --floor-percent; lower it only on the user's "
+                          "instruction)")
     run.add_argument("--quota-poll", type=float, default=5,
                      help="with --provider openmathos: minutes between quota readings while the worker runs")
 

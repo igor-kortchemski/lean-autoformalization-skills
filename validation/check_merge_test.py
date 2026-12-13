@@ -6,15 +6,21 @@ Needs Elan and the toolchain below (no Mathlib, no network). A base project is w
 temporary directory, committed in a Git repository and built; each case copies it, makes a
 worker's uncommitted changes (built or not) and runs the check:
 
-1. a clean change passes, with a `scratch/` file excluded by default, and `--build` passes;
+1. a clean change passes, with a `scratch/` file excluded by default, and `--build` passes; with `--strict`, a
+   warning fails the changed module and `--build` (`lake build --wfail`), a new module without warnings and a
+   `--consumer` pass, and `--lean-option linter.missingDocs=true` fails an undocumented definition, which
+   passes once documented;
 2. an added `#print axioms`, `sorry`, `axiom` and `native_decide` are reported at their lines,
-   while the `sorry` already in the base version is not; `--json` gives the same findings;
+   while the `sorry` already in the base version is not; `--json` gives the same findings; an added
+   pretty-printer attribute is reported, and so is an added `import all`, except in the files an
+   `--allow-import-all` glob names;
 3. a `sorry` or `#print` in a comment or a string is not reported;
 4. `set_option maxHeartbeats N in` passes, and without `in` fails;
 5. a name declared in a changed module and in another module, both built, is reported (a module of
    the module system among them), and so is a theorem written twice with the same statement;
    `private` helpers with the same short name, and the equation lemma `f.eq_1` that two modules
-   generate for the same imported `f`, are not;
+   generate for the same imported `f`, are not, nor is a name restated in the Challenge module that
+   `comparator.json` names (reported without that file);
 6. a changed module not built, or built before its last change, makes the check incomplete (2);
    a failed `--build` is a finding (1) even then;
 7. outside a Git repository, or with an unknown base, the check cannot run (2).
@@ -126,6 +132,27 @@ def main() -> int:
         code, out = check(root, "--build", "Toy")
         expect("--build of a clean change passes", code == 0 and "build Toy: OK" in out, out)
 
+        # Strict compilation: what the library check rejects, caught before the merge.
+        root = worker("strict", {"Toy/Basic.lean": "def unusedArg (n : Nat) : Nat := 0\n"})
+        code, out = check(root, "--build", "Toy")
+        expect("a warning passes the ordinary check", code == 0, out)
+        code, out = check(root, "--strict", "--build", "Toy")
+        expect("--strict fails on a warning, in the module and in --build",
+               code == 1 and "strict Toy.Basic (lake build --wfail): FAILED" in out
+               and "build Toy: FAILED" in out, out)
+        root = worker("strict-docs", {"Toy/New.lean": "def undocumented : Nat := 1\n"}, append=False)
+        code, out = check(root, "--strict", "--consumer", "Toy.UseF")
+        expect("--strict passes a new module without warnings, and its consumer",
+               code == 0 and "strict compilation of the changed modules and 1 consumer(s): OK" in out, out)
+        code, out = check(root, "--lean-option", "linter.missingDocs=true")
+        expect("--lean-option compiles with the library check's options: a missing docstring fails",
+               code == 1 and "strict Toy.New (lake env lean -DwarningAsError=true -Dlinter.missingDocs=true)"
+               in out, out)
+        write(root, {"Toy/New.lean": "/-- One. -/\ndef undocumented : Nat := 1\n"}, False)
+        run("lake", "build", cwd=root)
+        code, out = check(root, "--lean-option", "linter.missingDocs=true")
+        expect("... and passes once documented", code == 0 and "with linter.missingDocs=true: OK" in out, out)
+
         root = worker("added", {"Toy/Holes.lean": "#print axioms hole1\n"
                                                   "theorem hole2 : 2 = 2 := sorry\n"
                                                   "axiom ax : 1 = 1\n"
@@ -137,6 +164,11 @@ def main() -> int:
                and "Toy/Holes.lean:4: ADDED axiom" in out and "Toy/Holes.lean:5: ADDED native_decide" in out,
                out)
         expect("a sorry already in the base version is not reported", "Toy/Holes.lean:1:" not in out, out)
+        pretty = worker("pretty", {"Toy/Basic.lean": "@[app_unexpander f] def unexpF : Lean.PrettyPrinter.Unexpander\n"
+                                                     "  | _ => throw ()\n"})
+        code_p, out_p = check(pretty)
+        expect("an added pretty-printer attribute is reported",
+               code_p == 1 and "ADDED pretty-printer attribute" in out_p, out_p)
         code, out = check(root, "--json")
         try:
             report = json.loads(out)
@@ -146,6 +178,21 @@ def main() -> int:
         expect("--json gives the same findings",
                code == 1 and report.get("result") == "FAIL"
                and found == [(2, "#print"), (3, "sorry"), (4, "axiom"), (5, "native_decide")], out)
+
+        root = worker("import-all", {
+            "Toy/Priv.lean": "module\n\ntheorem hidden : 1 = 1 := rfl\n",
+            "Toy/UsePriv.lean": "module\n\nimport all Toy.Priv\n\ntheorem useHidden : 1 = 1 := hidden\n",
+            "Toy/Test/UsePriv2.lean": "module\n\nimport all Toy.Priv\n\ntheorem useHidden2 : 1 = 1 := hidden\n"},
+            append=False)
+        code, out = check(root)
+        expect("an added import all is reported",
+               code == 1 and "Toy/UsePriv.lean:3: ADDED import all" in out
+               and "Toy/Test/UsePriv2.lean:3: ADDED import all" in out, out)
+        code, out = check(root, "--allow-import-all", "Toy/Test/*")
+        code2, out2 = check(root, "--allow-import-all", "Toy/Test/*", "--allow-import-all", "Toy/UsePriv.lean")
+        expect("--allow-import-all exempts only the files it names",
+               code == 1 and "Toy/UsePriv.lean:3: ADDED import all" in out and "UsePriv2.lean:3" not in out
+               and code2 == 0, out + out2)
 
         root = worker("literals", {"Toy/Basic.lean": "-- sorry here\n/- sorry, #print axioms -/\n"
                                                      'def msg : String := "sorry #print"\n'
@@ -188,6 +235,22 @@ def main() -> int:
             skipped = None
         expect("f.eq_1, generated in both Toy.UseF and Toy.UseF2, is counted as skipped",
                code == 1 and skipped == 1, out)
+
+        root = worker("challenge", {
+            "lakefile.toml": '\n[[lean_lib]]\nname = "Challenge"\n',
+            "Challenge.lean": "theorem shared : 1 + 1 = 2 := rfl\n",
+            "Toy/Basic.lean": "theorem later : 5 = 5 := rfl\n"})
+        done = run("lake", "build", "Challenge", cwd=root)
+        if done.returncode != 0:
+            raise SystemExit(f"case challenge: Challenge does not build\n{done.stdout}")
+        code, out = check(root)
+        expect("without comparator.json, a name restated in Challenge is reported",
+               code == 1 and "duplicate shared: in Challenge (Challenge.lean, changed), Toy.Basic" in out, out)
+        write(root, {"comparator.json": '{"challenge_module": "Challenge"}\n'})
+        code, out = check(root)
+        expect("comparator.json's challenge_module is not compared, with a note",
+               code == 0 and "duplicate" not in out
+               and "note: Challenge, comparator.json's challenge_module, is not compared" in out, out)
 
         root = worker("not-built", {"Toy/Basic.lean": "theorem later : 5 = 5 := rfl\n",
                                     "Toy/Fresh.lean": "theorem fresh : 6 = 6 := rfl\n"}, build=False)

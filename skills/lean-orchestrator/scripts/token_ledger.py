@@ -18,7 +18,11 @@ resumption in a new session, and with `--end` when a session leaves the campaign
   before it started (recorded by the launcher since version 2.0.0) or, failing
   that, with the previous counted attempt of the same session; a resumed attempt
   with neither is listed, not counted.
-- Claude workers of an optional `claude-workers` launcher (not included): `outcome.json` of every
+- Gemini workers: `settings.json` of every `attempt-N` folder written by
+  `gemini_worker.py` (its `agy.usage`). `agy` reports cache reads apart from
+  its input tokens: they are added to the input, and the model id carries the
+  effort.
+- Claude workers of the `claude-workers` launcher: `outcome.json` of every
   attempt under `PROJECT/.orchestration` (its `model_usage` per model), each
   attempt counted once even when a copy brought back from a worker node sits
   beside it. Attempts run on a worker node count once their folders are copied
@@ -223,17 +227,30 @@ def codex_usage(usage):
             "reasoning": get("reasoning_output_tokens")}
 
 
+def gemini_usage(usage):
+    """The ledger's fields from `agy`'s usage: its input excludes the cache reads, its output includes thinking."""
+    def get(name):
+        return usage[name] if isinstance(usage.get(name), (int, float)) else None
+    fresh, read = get("input_tokens"), get("cache_read_tokens")
+    return {"input": None if fresh is None else fresh + (read or 0), "cached": read, "cache_write": None,
+            "output": get("output_tokens"), "reasoning": get("thinking_tokens")}
+
+
 def add_codex(ledger, orchestration):
+    """Codex attempts, and the Gemini attempts of `gemini_worker.py`, which share their folder layout."""
     attempts = []
     for attempt in attempt_dirs(orchestration):
         settings = read_json(attempt / "settings.json")
         process = read_json(attempt / "process.json") or {}
         launched = parse_time(process.get("launched_at"))
         if settings is None:
+            if claude_outcome(attempt) is not None:
+                continue  # a Claude worker's attempt, counted by add_claude_workers
             if not ledger.in_window(launched):
                 continue
             state = "finished" if (attempt / "exit-status").exists() else "still running or interrupted"
-            ledger.missing.append(f"Codex attempt {attempt.relative_to(orchestration)}: no settings.json ({state})")
+            kind = "Gemini" if Path((process.get("command") or [""])[0]).name == "agy" else "Codex"
+            ledger.missing.append(f"{kind} attempt {attempt.relative_to(orchestration)}: no settings.json ({state})")
             continue
         attempts.append((launched, attempt, settings, process))
     # A resumed session keeps counting: subtract the previous attempt of the same session log,
@@ -242,6 +259,16 @@ def add_codex(ledger, orchestration):
     for launched, attempt, settings, process in sorted(attempts, key=lambda a: (a[0] or datetime.min.replace(
             tzinfo=timezone.utc), str(a[1]))):
         requested, observed = settings.get("requested", {}), settings.get("observed", {})
+        if isinstance(settings.get("agy"), dict):
+            if not ledger.in_window(launched):
+                continue
+            usage = settings["agy"].get("usage")
+            if isinstance(usage, dict):
+                ledger.add(("Gemini", "Gemini worker", requested.get("model") or "not recorded", "in the model id"),
+                           gemini_usage(usage))
+            else:
+                ledger.missing.append(f"Gemini attempt {attempt.relative_to(orchestration)}: no usage recorded")
+            continue
         model = (observed.get("model") or [None])[-1] if len(observed.get("model") or []) == 1 \
             else requested.get("model")
         effort = (observed.get("effort") or [None])[-1] if len(observed.get("effort") or []) == 1 \
@@ -286,8 +313,16 @@ def add_codex(ledger, orchestration):
 
 # Open Math OS VM workers
 
+def claude_outcome(folder):
+    """The `outcome.json` of a `claude-workers` attempt in FOLDER, or None."""
+    outcome = read_json(Path(folder) / "outcome.json")
+    if isinstance(outcome, dict) and ("model_usage" in outcome or "models_observed" in outcome):
+        return outcome
+    return None
+
+
 def add_claude_workers(ledger, orchestration):
-    """Claude workers of an optional `claude-workers` launcher: every `outcome.json` under ORCHESTRATION.
+    """Claude workers of the `claude-workers` launcher: every `outcome.json` under ORCHESTRATION.
 
     An outcome copied back from a worker node may sit beside a copy of the same attempt: each attempt (its
     session and end time) is counted once."""
@@ -297,8 +332,8 @@ def add_claude_workers(ledger, orchestration):
         if "outcome.json" not in names or "settings.json" in names:
             continue  # a Codex attempt has settings.json
         folder = Path(parent)
-        outcome = read_json(folder / "outcome.json")
-        if not isinstance(outcome, dict) or "model_usage" not in outcome and "models_observed" not in outcome:
+        outcome = claude_outcome(folder)
+        if outcome is None:
             continue
         attempt = (outcome.get("session_id"), outcome.get("finished_at"))
         if attempt[0] and attempt in counted:
@@ -400,7 +435,7 @@ def report(args):
                           "not_counted": ledger.missing}, indent=1))
         return 0
     print(f"Token use for {project}, counted {now()}.\n")
-    print("Count: sessions for the coordinator, subagents, Codex or Claude worker attempts, or VM runs (once per effort "
+    print("Count: sessions for the coordinator, subagents, Codex, Gemini or Claude worker attempts, or VM runs (once per effort "
           "they used). Input tokens "
           "include cached ones and output tokens include reasoning ones; Total is input plus output.\n")
     print(table(ledger) if ledger.rows else "No token use found.")

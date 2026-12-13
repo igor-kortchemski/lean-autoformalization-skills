@@ -5,32 +5,48 @@
 Sends only `POST /v1/orgs` (when no team is given) and `POST /v1/org_model_usage`,
 two read operations: no model is called and no quota is consumed. The Platform
 key (a personal `nuc_oc_` key, not the `nuc_ak_` Model API key) is read from
-`OPENMATHOS_PLATFORM_KEY`, or else from the macOS Keychain item of that name; it
-is never printed. The Platform API is not publicly documented, so this reader
-is unofficial and unsupported: not endorsed by Open Math OS, and it may break
-or be refused at any time. Report a refusal or an unexpected answer instead of
-guessing.
+`OPENMATHOS_PLATFORM_KEY`, or else from the macOS Keychain item of that name, or
+else from `~/.config/lean-orchestrator/openmathos.env` (mode 600, as on Linux); it
+is never printed. The Platform API is documented at
+https://os.openmathmodel.org/v1/doc: report a refusal or an unexpected answer
+instead of guessing.
 """
 import argparse
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
 BASE = "https://os.openmathmodel.org/v1"
 KEY_NAME = "OPENMATHOS_PLATFORM_KEY"
+KEY_FILE = "~/.config/lean-orchestrator/openmathos.env"  # mode 600, one NAME=value line per key
 
 
-def keychain_secret(service):
-    """The macOS Keychain password stored under SERVICE for this user, or None."""
+def stored_secret(name):
+    """NAME from the macOS Keychain item of that name, else from the user's KEY_FILE (a Linux machine, or a
+    Mac without the item) when no one else can read it, or None. The value is never printed."""
     try:
-        found = subprocess.run(["security", "find-generic-password", "-a",
-                                os.environ.get("USER", ""), "-s", service, "-w"],
-                               capture_output=True, text=True)
+        found = subprocess.run(["security", "find-generic-password", "-a", os.environ.get("USER", ""),
+                                "-s", name, "-w"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    except OSError:
+        pass
+    path = Path(KEY_FILE).expanduser()
+    try:
+        if path.stat().st_mode & 0o077:
+            print(f"{path} is readable by others: ignored (chmod 600 it)", file=sys.stderr)
+            return None
+        lines = path.read_text().splitlines()
     except OSError:
         return None
-    return found.stdout.strip() if found.returncode == 0 else None
+    for line in lines:
+        key, sep, value = line.strip().removeprefix("export ").partition("=")
+        if sep and key.strip() == name and value.strip().strip("'\""):
+            return value.strip().strip("'\"")
+    return None
 
 
 def call(key, operation, body, timeout):
@@ -59,9 +75,9 @@ def main():
     parser.add_argument("--json", action="store_true", help="print the normalized reading as JSON")
     parser.add_argument("--timeout", type=float, default=20, help="seconds before giving up (default 20)")
     args = parser.parse_args()
-    key = os.environ.get(KEY_NAME) or keychain_secret(KEY_NAME)
+    key = os.environ.get(KEY_NAME) or stored_secret(KEY_NAME)
     if not key:
-        print(f"Open Math OS quota unavailable: no {KEY_NAME} in the environment or Keychain",
+        print(f"Open Math OS quota unavailable: no {KEY_NAME} in the environment, the Keychain or {KEY_FILE}",
               file=sys.stderr)
         return 1
     observed = datetime.now(timezone.utc).astimezone().isoformat(timespec="minutes")

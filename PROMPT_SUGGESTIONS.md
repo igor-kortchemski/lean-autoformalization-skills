@@ -7,20 +7,16 @@ measured optimum.
 
 ## Claude campaign starters
 
-Start Claude Code from the Lean project directory, with Opus 5.5 at `xhigh`,
-keeping the Mac awake (`caffeinate -is claude --model claude-opus-5-5 --effort
-xhigh`). The
-[Claude profile](skills/lean-orchestrator/references/claude-profile.md) is the
-single source for models, efforts and resource limits; the prompts below refer
-to it instead of repeating its numbers, so a later edit of the profile is not
-overridden by an old instruction. Ordinary single-target work can use the
-shorter `lean-workflow` starters below.
+Start Claude Code in the Lean project. The
+[Claude profile](skills/lean-orchestrator/references/claude-profile.md)
+describes the local workflow and optional workers. For a single target, use
+the shorter `lean-workflow` starters below.
 
 ### Research and blueprint (optional)
 
 ```text
 Use /lean-orchestrator to prepare a formalization of [theorem] from the sources
-in [sources/]. Launch one background Codex worker on gpt-6.2-astra (high effort) to
+in [sources/]. Launch one background Codex worker on gpt-6.3-astra (high effort) to
 find the most formalization-friendly proof, have an Opus subagent (high effort)
 audit its findings, then have a Sonnet subagent write [blueprint.md] with the
 proof outline. Ask me your questions before starting.
@@ -30,13 +26,8 @@ proof outline. Ask me your questions before starting.
 
 ```text
 Use /lean-orchestrator with its Claude profile to formalize [paper/version and
-declared scope], following [blueprint or paper]. Apply the profile's caps
-[or: the server caps it describes]: Sonnet subagents, routine
-workers launched as background Codex processes (Kimi K3.1 Pro at high through
-Open Math OS by default, GPT 6 Luna at xhigh as the fallback), and Sol
-upgrades. Audits should be done by Sonnet, and if there is a particularly
-difficult part of the code to write you can move it to GPT 6.2 Sol (medium)
-within the Sol cap. Build the dependency graph, have the
+declared scope], following [blueprint or paper]. Use local builds, Claude Code and native reviewers. [Optional: use my
+logged-in Codex CLI for one bounded background worker at a time.] Build the dependency graph, have the
 key statements audited and present them to me for approval before freezing
 them, then prove node by node with sealing and re-audit. Make a detailed plan
 first and report completed results, actual checks and remaining obligations.

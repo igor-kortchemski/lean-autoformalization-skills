@@ -12,8 +12,8 @@ Run it before the first push of a public repository, before each later push, and
 It reports each finding once, with `commit:path:line`:
 - the private drafts of `lean-workflow` and `lean-book`, by file name: `MANUSCRIPT_CORRECTIONS.md`, the
   erratum (`ERRATUM.tex`, its PDF and build files), `CITED_WORKS_ERRATA.md`, and any file whose name contains
-  "errata" or "erratum" (a book's errata register), unless passed with `--allow` (only when `AGENTS.md` records
-  the decision to publish it). The skills' templates are not drafts: file names are not checked inside an
+  "errata", "erratum", "corrigendum" or "corrigenda" (a book's errata register, a corrigendum), unless passed
+  with `--allow` (only when `AGENTS.md` records the decision to publish it). The skills' templates are not drafts: file names are not checked inside an
   installed skill copy (`.agents/skills/`, `.claude/skills/`) or the package's `skills/lean-workflow/assets/`
   and `skills/lean-book/assets/`, whose content is still scanned like any other file;
 - home paths, `/Users/<name>` and `/home/<name>`;
@@ -41,7 +41,7 @@ import sys
 TERMS = "~/.config/lean-orchestrator/publication-terms.txt"
 NOREPLY = re.compile(r"[^@\s]+@users\.noreply\.github\.com|noreply@github\.com|noreply@anthropic\.com", re.I)
 HOME = re.compile(r"(?<![\w.-])/(?:Users|home)/[\w.-]+")  # not inside a URL path such as example.org/home/x
-DRAFT = re.compile(r"(?:^|/)MANUSCRIPT_CORRECTIONS\.md$|errat(?:a|um)[^/]*$", re.I)
+DRAFT = re.compile(r"(?:^|/)MANUSCRIPT_CORRECTIONS\.md$|(?:errat(?:a|um)|corrigend(?:um|a))[^/]*$", re.I)
 # The skills' templates bear the drafts' names: an installed copy, or the package's own assets.
 TEMPLATES = re.compile(r"(?:^|/)(?:\.agents/skills|\.claude/skills|skills/lean-workflow/assets|"
                        r"skills/lean-book/assets)/")

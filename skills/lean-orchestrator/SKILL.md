@@ -1,6 +1,6 @@
 ---
 name: lean-orchestrator
-description: Coordinate parallel or long-running Lean paper formalization from Claude Code, with Sonnet subagents, optional Claude workers and background Codex or Open Math OS workers, without losing result coverage, statement fidelity, or control of shared builds. Use when multiple proof tasks, agents, or integration branches need coordination; not for a single local proof.
+description: Coordinate parallel or long-running Lean paper formalization from Claude Code, with native reviewers and optional background workers, without losing result coverage, statement fidelity, or control of shared builds. Use when multiple proof tasks, agents, or integration branches need coordination; not for a single local proof.
 license: CC-BY-4.0
 ---
 
@@ -13,16 +13,20 @@ ones. Keep the main mathematical interface and integration decisions with one
 owner. This skill creates no exception to the project's axiom, draft or
 frozen-statement policy.
 
-As the coordinator, read the [Claude profile](references/claude-profile.md) at
+Start with Claude Code and local builds. Enable a background worker only when
+the plan calls for one. As the coordinator, read the [Claude profile](references/claude-profile.md) at
 setup: its checklist, roles, models, efforts, caps, routes, escalation and
 quota rules. At each resumption, reread its
 [checklist](references/claude-profile.md#checklist), which the project's
 checklist hook prints, and the plan, then the profile sections the next step
 needs. Read each section of [the campaign phases](references/campaign-phases.md)
-when its phase starts. `scripts/wave_check.py`, run before each wave of
-launches, gives each pool's room, this machine's workers and the idle channels. Read [the Codex worker guide](references/codex-worker.md)
+when its phase starts. Run `scripts/wave_check.py --pools` before each wave of
+launches for local counts, adding only the quota pools chosen for the campaign.
+`scripts/checkpoint_sweep.py` checks every active freeze record at each integration checkpoint
+([Checkpoint sweep](references/campaign-phases.md#checkpoint-sweep)). Read [the Codex worker guide](references/codex-worker.md)
 before delegating to Kimi, Luna, Sol or Astra,
-[the VM worker guide](references/openmathos-vm.md) before running a node on
+[the Gemini worker guide](references/gemini-worker.md) before delegating to Gemini
+(`agy`), [the VM worker guide](references/openmathos-vm.md) before running a node on
 the Open Math OS VM, and [the worker node guide](references/remote-node.md)
 before running workers on another machine of the user's over SSH. Workers
 follow their brief and do not load these references.
@@ -53,7 +57,8 @@ interfaces must pass an independent statement-fidelity review
 (`lean-statement-audit`, or one reviewer who did not author the declaration
 comparing source, elaborated statement and definitions). A campaign following
 the [campaign phases](references/campaign-phases.md#phases) also
-needs the user's recorded approval of key statements.
+needs the user's recorded approval of key statements (provisional in sleep
+mode: [phase 3](references/campaign-phases.md#phases)).
 
 Give each worker the exact target, source location, owned files, usable
 inputs, pre-granted checks, relevant project rules verbatim, verified progress,

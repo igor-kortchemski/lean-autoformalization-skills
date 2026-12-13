@@ -122,7 +122,12 @@ Compare the advertised results with Comparator as
 checking that the exact candidate, configuration and compared declarations
 cover the advertised exports and their semantic definitions. Have the Challenge
 and the source correspondence reviewed with `lean-statement-audit`, preferring
-an independent reviewer for the final mathematical interface. Check links,
+an independent reviewer for the final mathematical interface. Before Palomar
+intake, run [`scripts/challenge_anchors.py`](scripts/challenge_anchors.py) on the
+Challenge and `comparator.json`: intake refuses any selected name without a
+declaration line of its own in the Challenge, which neither Comparator nor the
+full preflight checks
+([palomar.md](references/palomar.md#comparator-pitfalls)). Check links,
 citation metadata, and generated documentation as applicable.
 
 A clean CI build or full official preflight can satisfy checks it demonstrably
