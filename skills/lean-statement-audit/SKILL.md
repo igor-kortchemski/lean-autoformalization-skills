@@ -59,6 +59,12 @@ Check especially:
   far enough to expose hidden estimates or existence assumptions.
 - **Scope:** quantifier order preserves uniform constants and shared witnesses;
   a theorem split does not silently replace one witness with independent ones.
+- **Binder types.** In a temporary probe, print the statement and relevant
+  definitions with `set_option pp.numericTypes true` and
+  `set_option pp.funBinderTypes true`. State the inferred type of every
+  bounded variable. For example, Lean can read `∃ ε > 0, ε < 1` as a claim
+  about natural numbers. Check the elaborated type even when notation such
+  as `∀ x ∈ s` still hides it. Resolve any ambiguity before approval.
 - **Meaning:** carriers, finite/infinite cases, normalization, signs, scaling,
   endpoint conditions, and coercions match the claim.
 - **Definitions:** the exported object has the required characterization where
@@ -80,6 +86,15 @@ Check especially:
   measure, or an index set that may be empty, instantiate one such case in
   Lean (a small probe, granted by the brief) and say whether the conclusion
   is still the source's.
+- **Restricted limits.** For a limit as an admissible size tends to infinity,
+  check whether the hypotheses ensure arbitrarily large admissible sizes for
+  each allowed choice of parameters. Inspect the actual source filter.
+  On ℕ, restricting `atTop` to a finite set `S` gives `atTop ⊓ 𝓟 S = ⊥`,
+  so every limit holds. On the subtype `S = {1, 2}`, its own `atTop`
+  concentrates on 2 and satisfies `NeBot`. To justify growth to infinity
+  in this formulation, check that the inclusion tends to `atTop` on ℕ
+  and that the source filter is nontrivial. Flag missing conditions before
+  freezing and explain any intentionally vacuous cases.
 
 When there is a concrete reason to suspect a mistranslation, check whether the
 premises have become jointly contradictory. A witness must satisfy all premises;
@@ -156,6 +171,8 @@ describes (repository, commit, paths and compared declarations; the mandatory
 kernel results; and, when only the artifact was prepared, the report that this
 check was not run). Review the Challenge against the mathematical source independently
 of the proof: two matching interfaces can share the same source error.
+Check the [public claims of each entry](../lean-publication/references/palomar.md#check-the-public-claims)
+against the declarations and their proof dependencies as well.
 
 ## Reuse earlier evidence
 

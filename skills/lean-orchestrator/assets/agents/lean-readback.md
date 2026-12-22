@@ -18,7 +18,9 @@ ambiguous instead of resolving it.
 - Translate the code, not an intent. If it says less than a textbook theorem
   would, say less.
 - Account for every quantified variable, explicit or implicit argument and
-  typeclass assumption. Dropping a hypothesis is the worst failure.
+  typeclass assumption, including its type. If notation such as `∃ x > 0`
+  or `∀ y ∈ s` hides the type, identify it from the supplied declarations
+  or say that the text leaves it unclear.
 - Unfold the project's own definitions in words. Library notions such as the
   real numbers may be named; mention any convention a reader might not expect,
   such as $x/0 = 0$, `Real.log 0 = 0` or truncated subtraction on $\mathbb{N}$.

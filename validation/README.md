@@ -17,6 +17,22 @@ Lean fixtures and dated evidence of the Codex-orchestrator edition are not
 copied here; they test the skills this edition shares with it, not its
 orchestration route or its changes to `lean-workflow` and `lean-statement-audit`.
 
+## Statement audit examples
+
+With an existing Mathlib installation, run the optional
+[statement audit examples](StatementAudit.lean) from the project root.
+
+```sh
+lake env lean -DautoImplicit=false /path/to/lean-skills/validation/StatementAudit.lean
+```
+
+Inspect the printed type of `ε` and the axiom lists. Lean infers a natural
+number, so there is no witness strictly between zero and one. For the set
+of sizes `{1, 2}`, the file also proves that the ambient filter restricted
+to the set is bottom, while the subtype filter concentrates on 2 and its
+inclusion fails to tend to infinity. The five Python suites below can run
+without Mathlib.
+
 ## Regression cases of the library check
 
 [`check_library_test.py`](check_library_test.py) copies `lean-library`'s
@@ -139,7 +155,9 @@ refusal, and checks their fixes. It covers:
   unclosed comment, `theorem`, `attribute` and `end` fail; words in comments,
   strings and character literals do not count), and `record`'s refusal of a
   record inside the project or before the first build;
-- `codex_worker.py`, with a stand-in `codex`, and its 45-minute default limit
+- `codex_worker.py` disables apps, plugins, goals and subagents on both launch
+  and resume with either provider. Tests inspect the generated commands.
+  Further cases use a stand-in `codex` and check the 45-minute default limit
   with `--provider openmathos` (an explicit `--max-minutes`, `0` included,
   wins, and the default never reaches Codex's provider options);
 - `codex_worker.py`'s standard rules appended to a first brief (including the
@@ -194,15 +212,17 @@ refusal, and checks their fixes. It covers:
 - `codex_worker.py` and the build gate: the waits a gate notes counted
   once where they overlap, an open one while its process lives; a worker that
   waits 2 s at a stand-in gate and works 2 s passes a 3-second limit, one that
-  waits 5 s stops at twice the limit; the waits kept in `gate-waits.jsonl`;
+  waits 5 s stops at twice the limit. The launcher keeps the waits in
+  `gate-waits.jsonl`. Overlapping waits with the same PID and start second
+  count only through their latest recorded poll or admission.
 - `codex_worker.py`'s void result: flagged for an editing worker that changes
   nothing and answers in a few words, not for one that changes a file or
   answers at length, nor for a read-only worker or one stopped at the time
   limit;
-- `lean_build.sh`, with a stand-in `lake` (needs GNU parallel's `sem`): the
-  two wait notes, arguments with spaces and quotes passed intact, `lake`'s
-  exit code kept; `--pause` returns once a running build ends, a new build
-  waits until `--resume`, and a pause older than three hours is ignored;
+- `lean_build.sh` with a stand-in `lake` checks the two wait notes,
+  arguments containing spaces, the exit code, pause, resume and stale
+  pauses. Where `flock` is available, a third build waits while two slots
+  are in use, then starts after one of the first two builds is killed.
 - `import_closure.py`: every form of import in a header (`public`, `meta`,
   `all`, `«»` names), comments ignored, the lakefile's `srcDir`, a library's
   `srcDir` inside the package's, and a rename in the working tree;
@@ -275,8 +295,8 @@ refusal, and checks their fixes. It covers:
   namespaces, named sections, `mutual` blocks and `_root_`, and a name
   selected in the wrong namespace is reported; an unreadable input exits 2.
 
-It needs no model, network or Lean build, but GNU parallel's `sem` for the
-build-gate case, and runs in under a minute:
+The build gate cases require `flock` or GNU parallel's `sem`. The suite
+runs locally without a model, network access or a Lean build.
 
 ```sh
 python3 validation/check_scripts_test.py

@@ -50,11 +50,7 @@ with its capitalization and punctuation, its mathematics in plain text or
 Unicode, and no prefix or suffix such as "Lean formalization". This holds when
 the entry covers only some of the paper's results and when several entries
 come from one paper; the project description, the entry's abstract, says
-which results are formalized. When it states a main result, it gives every
-hypothesis of the compared Lean statement that the conclusion or a constant
-depends on: read it against the statement before intake (in December 2026
-Palomar's review asked for a missing hypothesis that changed a theorem's
-constant). The README's title is the same
+which results are formalized. The README's title is the same
 ([github.md](github.md#help-readers-find-check-and-use-the-result)). An entry
 drawn from several papers, a book or a library has a title chosen by the
 maintainer.
@@ -63,6 +59,36 @@ Review the entire submitted tree, including unused files and local dependencies,
 against current policy. On a Palomar-only request for an existing public commit,
 modify only what submission requires; identify any necessary new candidate.
 GitHub presentation improvements and a GitHub Release are not prerequisites.
+
+## Check the public claims
+
+Read each final abstract (`project.description`) on its own. For each
+mathematical claim, find the supporting Lean declaration, unfold the
+definitions that fix its meaning and look for a case where the sentence
+promises more. Include necessary qualifications in the abstract itself.
+
+- **Selection.** Compare `theorem_names` and `definition_names` in this
+  entry's Comparator configuration with `status.main_results` and the
+  correspondence record. Identify results proved elsewhere and declarations
+  shared across entries. Count paper results separately from helper lemmas.
+- **Hypotheses and conclusions.** Check every assumption affecting a conclusion
+  or a constant, including index ranges, endpoints, centering and normalization.
+  Distinguish marginal from joint convergence and finite bounds from asymptotic
+  ones. If a proof leaves a hypothesis unused, claim a stronger theorem only
+  when a compared declaration states it.
+- **Proof dependencies.** Trace the Solution's substantive inputs to their
+  proofs. Name any dependency supplying a result credited to the project.
+  Explain what a local specialization adds to an imported general theorem.
+- **Boundary cases.** Apply the [statement audit](../../lean-statement-audit/SKILL.md#compare-the-mathematics).
+  For instance, two conditional laws can agree on a zero-probability event
+  because both return a default. Explain the default separately from the
+  conditioning result for positive probabilities.
+
+Check the metadata, README, correspondence record and docstrings for the
+same claims, including those shared with other entries. For each mismatch,
+record the sentence, declaration and proposed correction. Recheck affected
+claims after edits, including cuts to fit the abstract or changes to the
+selection.
 
 ## Comparator pitfalls
 
@@ -142,7 +168,8 @@ mismatches and their resolution with the candidate's evidence.
   before that one statement, preceded by
   `set_option backward.privateInPublic.warn false in`, which silences only the
   private-in-public warning and changes no value. After adding anchors, rerun
-  the statement comparison, Comparator, `leanchecker` and NanoDa.
+  the statement comparison, Comparator, `leanchecker` and any other kernels
+  required by the pinned pipeline.
 
 ## Verify and submit
 

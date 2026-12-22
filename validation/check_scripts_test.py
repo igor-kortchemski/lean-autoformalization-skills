@@ -36,6 +36,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -187,6 +188,20 @@ def freeze_check_axioms_without_a_module_fails():
 
 
 # codex_worker.py
+
+@case
+def codex_disables_connected_tools_on_first_launch_and_resume():
+    cw = module("codex_worker")
+    for provider in (None, "openmathos"):
+        for resume in (None, "019abc"):
+            args = Namespace(codex="codex", resume=resume, model="m", effort="high", provider=provider,
+                             sandbox="read-only", dangerously_bypass_approvals_and_sandbox=False,
+                             skip_git_repo_check=False, ignore_user_config=False)
+            cmd = cw.build_command(args, Path("/t/attempt-1"))
+            disabled = {value for flag, value in zip(cmd, cmd[1:]) if flag == "--disable"}
+            check({"apps", "plugins", "goals", "multi_agent", "multi_agent_v2"} <= disabled,
+                  (provider, resume, disabled))
+
 
 @case
 def codex_sandbox_denies_reading_keys_and_web_search():
@@ -530,6 +545,23 @@ def codex_gate_waits_are_counted_once():
         check(cw.gate_waited(Path(tmp, "missing.jsonl"), 0, 10) == 0, "a missing file")
 
 
+@case
+def codex_gate_progress_across_pid_namespaces():
+    """Same PID and start second in different sandboxes. One build is still waiting."""
+    cw = module("codex_worker")
+    with tempfile.TemporaryDirectory() as tmp:
+        notes = Path(tmp, "waits.jsonl")
+        notes.write_text("".join(json.dumps(dict(pid=2, asked=100, **event)) + "\n" for event in (
+            {"waiting": 100}, {"waiting": 100}, {"waiting": 104}, {"admitted": 103}, {"waiting": 106},
+        )))
+        for visible in (False, True):
+            cw.alive = lambda pid: visible
+            check(cw.gate_waited(notes, 101, 109) == 5, "credit only the observed overlap, irrespective of PID")
+        with notes.open("a") as out:
+            print(json.dumps({"pid": 2, "asked": 100, "admitted": 108}), file=out)
+        check(cw.gate_waited(notes, 101, 109) == 7, "the final admission closes the wait")
+
+
 def stand_in_waits(wait, work):
     """A stand-in worker that waits WAIT seconds at a gate (noting it as lean-build does), then works WORK."""
     return (f't=$(date +%s)\nprint "{{\\"pid\\": $$, \\"asked\\": $t}}" >> "$LEAN_GATE_WAIT_FILE"\nsleep {wait}\n'
@@ -593,8 +625,8 @@ def codex_void_result_is_flagged():
 @case
 def lean_build_notes_waits_and_pauses_for_a_landing():
     """`lean-build`: the wait noted for the launcher, arguments and exit code kept, and the landing pause."""
-    if not any(Path(d, "sem").exists() for d in os.environ.get("PATH", "").split(os.pathsep)):
-        raise AssertionError("GNU parallel's sem is needed for this case")
+    if not (shutil.which("flock") or shutil.which("sem")):
+        raise AssertionError("flock or GNU parallel's sem is needed for this case")
     with tempfile.TemporaryDirectory() as tmp:
         bin_dir = Path(tmp, "bin")
         bin_dir.mkdir()
@@ -649,6 +681,72 @@ def lean_build_notes_waits_and_pauses_for_a_landing():
                 p.kill()
                 p.wait()
             run("sh", str(gate), "--resume", env=env)
+
+
+def lean_build_slots_without_pid_semaphores():
+    """Two builds share a gate without sem. A third waits until a killed build releases its lock."""
+    with tempfile.TemporaryDirectory() as tmp:
+        # Fail if the gate still depends on sem, even where both commands are installed.
+        for name, body in (("sem", "exit 97"), ("lake", 'echo "$2" >> "$HOME/started"\nexec sleep "$3"')):
+            path = Path(tmp, name)
+            path.write_text("#!/bin/sh\n" + body + "\n")
+            path.chmod(0o755)
+        env = {**os.environ, "HOME": tmp, "PATH": f"{tmp}:{os.environ['PATH']}",
+               "LEAN_BUILD_SEMAPHORE_DIR": f"{tmp}/gate", "LEAN_BUILD_SLOTS": "2"}
+        builds = []
+        started = Path(tmp, "started")
+
+        def launch(target, seconds):
+            build = subprocess.Popen(["sh", str(SCRIPTS / "lean_build.sh"), target, str(seconds)], env=env)
+            builds.append(build)
+            return build
+
+        def wait_until_started(build, target):
+            deadline = time.monotonic() + 10
+            while not started.exists() or target not in started.read_text().splitlines():
+                check(build.poll() is None, f"{target} exited early with {build.returncode}")
+                check(time.monotonic() < deadline, f"{target} got no slot")
+                time.sleep(0.05)
+
+        try:
+            first = launch("Toy.First", 60)
+            wait_until_started(first, "Toy.First")
+            second = launch("Toy.Second", 60)
+            wait_until_started(second, "Toy.Second")
+            notes = Path(tmp, "waits.jsonl")
+            env["LEAN_GATE_WAIT_FILE"] = str(notes)
+            waiting = launch("Toy.Waiting", 0)
+            deadline = time.monotonic() + 6
+            cw = module("codex_worker")
+            cw.alive = lambda pid: False  # no sandbox PID visible to the launcher
+            while cw.gate_waited(notes, 0, time.time()) < 1:
+                check(time.monotonic() < deadline and waiting.poll() is None, "no wait recorded across sandboxes")
+                time.sleep(0.05)
+            check(waiting.poll() is None and "Toy.Waiting" not in started.read_text(), "slot cap exceeded")
+            first.kill()
+            first.wait()
+            check(waiting.wait(timeout=10) == 0 and "Toy.Waiting" in started.read_text()
+                  and second.poll() is None, "the killed build's slot was not recycled")
+            slots = Path(tmp, "gate", "slots")
+            slots.chmod(0o300)
+            try:
+                if not os.access(slots, os.R_OK):
+                    paused = run("sh", str(SCRIPTS / "lean_build.sh"), "--pause",
+                                 env={**env, "LEAN_BUILD_PAUSE_POLL": "0.1"})
+                    check(paused.returncode == 2, "pause claimed success without being able to inspect slots")
+            finally:
+                slots.chmod(0o700)
+        finally:
+            for build in builds:
+                if build.poll() is None:
+                    build.kill()
+                build.wait()
+
+
+if shutil.which("flock"):
+    case(lean_build_slots_without_pid_semaphores)
+else:
+    print("SKIP lean_build_slots_without_pid_semaphores (no flock, testing sem only)")
 
 
 # checklist_hook.py

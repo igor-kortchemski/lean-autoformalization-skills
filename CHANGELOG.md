@@ -3,6 +3,27 @@
 What was tested is summarized in [TESTING.md](TESTING.md); the history of the
 adaptation is in [ATTRIBUTION.md](ATTRIBUTION.md).
 
+## 3.2.0 — 22 December 2026
+
+- Check the inferred types of bounded variables during statement audits
+  and blind read-backs. For limits along admissible sizes, check that
+  arbitrarily large sizes exist when the source requires them.
+- Use `flock` for `lean-build` where available so builds in separate PID
+  namespaces can share slots and release them after forced stops. The
+  launcher credits wait times from the recorded polls across namespaces. GNU
+  parallel's `sem` remains available for systems with a shared PID namespace.
+  Drain the gate before replacing a separate installation.
+- Disable apps, plugins and goals on both new and resumed Codex workers.
+  Check CLI compatibility and review separately configured MCP servers
+  before launch.
+- Before Palomar preflight, validate the final metadata with the pinned
+  pipeline and compare the public claims with the selected declarations and
+  proof dependencies. Handle wording fixes and changes to the mathematics
+  separately after Palomar review.
+
+The package check and all five regression suites passed on Linux.
+See [testing details](TESTING.md#version-320) for checks and limitations.
+
 ## 3.1.0 — 13 December 2026
 
 - Start campaigns with Claude Code, native subagents and local builds. An

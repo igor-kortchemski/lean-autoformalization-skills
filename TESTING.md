@@ -1,5 +1,39 @@
 # Testing
 
+## Version 3.2.0
+
+- The package check and ShellCheck 0.11.0 on `lean_build.sh` passed on Linux.
+  The offline script suite passed 89 cases and the text tools passed 14.
+  On Lean 4.35.0 the freeze and checkpoint suite passed 64 checks, the
+  library suite 12 and the merge suite 27.
+- A new test ran two builds with a stand-in Lake, checked that a third
+  waited, killed one build and observed the third take its slot. The test
+  disabled `sem` and failed on the previous gate. With `flock` hidden,
+  the launch, pause and resume checks also passed through GNU parallel's
+  `sem`. The suite also checked overlapping waits with the same simulated
+  PID, a launcher unable to see a queued process, and refusal to confirm
+  a pause when the slot directory could not be read.
+- In a separate Linux test across PID namespaces, a simulated Codex worker
+  waited four seconds with a three-second budget. The launcher credited
+  three extra seconds and the worker finished successfully.
+- A new test checked the Codex feature flags for launch and resume with
+  both providers. It failed on the previous launcher. The offline feature
+  list in codex-cli 0.179.0 confirmed all five flags.
+- A fresh installation ran the checklist hook and built a sample theorem
+  through `lean-build`. In a definition, Lean printed the inferred type of
+  `ε` in `∃ ε > 0, ε < 1` as `Nat`. The negation was proved without axioms.
+- The [statement audit examples](validation/StatementAudit.lean) also passed
+  on Lean 4.37.0-rc1 with [Mathlib at 9a422c5](https://github.com/leanprover-community/mathlib4/tree/9a422c5b432b4aff2bbb4f8c6a3dd49f0c778e52).
+  They distinguish the two filters on the same admissible sizes and check
+  the failure of growth on the subtype.
+- The [metadata command](skills/lean-publication/references/requirements.md#metadata-and-mathematical-account)
+  accepted the reusable preflight fixture at
+  [PalomarSubmission revision c18d9ea](https://github.com/PalomarRegistry/PalomarSubmission/tree/c18d9ea8e9c24a9e334bc0e6c0900b241162ea92)
+  and rejected a copy with a 10,001-character `project.description`.
+
+These checks did not cover macOS, live model calls, remote workers,
+Palomar preflight or submission.
+
 ## Version 3.1.0
 
 - The package checker passed, including syntax checks for the scripts and

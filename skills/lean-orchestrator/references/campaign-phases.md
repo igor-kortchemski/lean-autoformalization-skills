@@ -62,7 +62,10 @@ Read a phase's section when the phase starts: the profile's
    a blind read-back from only the `#check @Name` and the `#print` of each
    project definition it rests on, transitively (from a temporary probe, or
    Beam's `lean_run_at` at the end of a module that only imports; an `open`
-   shortens names), without
+   shortens names). Enable `pp.numericTypes` and `pp.funBinderTypes` in the
+   probe and resolve hidden binder types using the
+   [statement audit](../../lean-statement-audit/SKILL.md#compare-the-mathematics).
+   Supply the printout without
    comments or docstrings, and with the name replaced by a neutral label.
    Present the declarations with their read-backs, which are not audits, for
    approval. Record each approval in the project's manifest or plan, and

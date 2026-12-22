@@ -12,24 +12,61 @@ repository, source commit, project path, metadata path, and Comparator path.
 Resolve a real full pipeline commit; use that same SHA for both the workflow
 reference and `pipeline_commit`. Never invent a pin or leave a branch reference.
 
+Check the [public claims](palomar.md#check-the-public-claims) of each entry
+and run the [metadata validator](requirements.md#metadata-and-mathematical-account)
+from that pipeline commit first.
+
 Set `mode: full`, not the preparation-only `preflight` mode. External callers
 use `execution_profile: palomar-standard-v1`. Supply a 12-character lowercase
 alphanumeric `request_id` and the required options, including a truthful
-authorization relationship. Use the workflow's current schema; do not copy an
-example's personal relationship as a default. Prepare a workflow locally if
+authorization relationship. Choose the exact input accepted by the pinned
+workflow for the submitter's role. A short code from an earlier report can
+differ from the required input. Prepare a workflow locally if
 publication or execution is not yet authorized.
 
 Inspect `mechanical-report.json`, its status, source and pipeline identities,
 paths, declarations, and completed checks. A green job label alone is not
-evidence. Lean and NanoDa acceptance are mandatory (on the Open Math OS VM, run NanoDa as the VM
-guide's "Comparator on the VM" says, never unsandboxed); interpret any advisory
-con-ron result according to the current report policy. Local builds and
+evidence. Read the pinned pipeline's kernel policy and verify acceptance by
+Lean and each mandatory verifier. Check how that revision treats con-ron
+and NanoDa, including which resource limits it classifies as warnings. On
+the Open Math OS VM, run NanoDa only in the sandbox described in the VM
+guide's "Comparator on the VM". Local builds and
 standalone Comparator checks are useful earlier diagnostics, not substitutes
 for this full preflight. This is a predictive check, not registry intake.
 
 Fix diagnostic causes before retrying. Resource or environment failures are
 not mathematical refutations and are not passes. Keep the passing report with
 the candidate revision; a changed source snapshot needs fresh verification.
+
+## Review and revision
+
+Match the review to its submission ID, source commit, metadata and Comparator
+paths. Check each finding against that version and the proposed successor.
+Record the supporting or contrary evidence and remaining uncertainty in the
+private review notes. For a review alone, report proposed fixes.
+
+When preparing a revision, separate two cases.
+
+- **Wording.** If the theorem is faithful, preserve it and correct the claim
+  wherever it occurs. For Lean comments or docstrings, run
+  [`code_only_diff.py`](../../lean-workflow/scripts/code_only_diff.py) with
+  `--ref` set to the reviewed commit. Follow
+  [lean-workflow](../../lean-workflow/SKILL.md#build-and-kernel-discipline)
+  for changes to code or docstring placement.
+- **Mathematics.** If the claimed guarantee is missing, look for a proved
+  characterization or specialization and check whether this entry compares
+  it. Reopen the [statement audit](../../lean-statement-audit/SKILL.md#compare-the-mathematics)
+  for a potentially vacuous statement or a missing hypothesis. Follow the
+  project's approval and freeze rules for changes to statements, definitions
+  or the selection.
+
+Recheck affected [public claims](palomar.md#check-the-public-claims) across
+entries and refresh the evidence, including comparison after an interface
+change. For authorized resubmission, run [full preflight](#complete-mechanical-preflight)
+and intake on the exact new commit and paths, even after documentation-only
+changes. Keep each submission ID with its own review and digest. A request
+to prepare fixes alone leaves publication, resubmission, withdrawal and
+registration pending.
 
 ## Intake and registration
 

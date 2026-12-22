@@ -7,8 +7,11 @@ shared limits in the same [profile](claude-profile.md). A Codex worker holds
 one Codex slot until it finishes or its interruption is confirmed; do not start
 one when a cap is full.
 
-This route needs a logged-in Codex CLI: check `codex exec --help` before the
-first launch. Astra (`gpt-6.3-astra`) needs codex-cli 0.177.3 or later
+Before the first launch, check `codex exec --help` and `codex features list`.
+The launcher needs a CLI that accepts `--disable` for `apps`, `plugins`,
+`goals`, `multi_agent` and `multi_agent_v2` (checked with codex-cli 0.179.0).
+If a flag is rejected, use a compatible CLI before retrying. Keep all five
+flags on both initial and resumed attempts. Astra (`gpt-6.3-astra`) needs codex-cli 0.177.3 or later
 (`codex --version`, then `codex update`): 0.176.0 refuses it on a ChatGPT
 account. `SKILL_DIR` is this skill's installed
 directory (`.claude/skills/lean-orchestrator`, or
@@ -31,9 +34,10 @@ Claude or pending.
 
 - Codex runs only in a Git repository it trusts. Pass `--skip-git-repo-check`
   only for a non-Git project the user has explicitly approved.
-- Workers load `~/.codex/config.toml`, with its MCP servers, and
-  `~/.codex/AGENTS.md`: check that nothing there conflicts with the brief.
-  `--ignore-user-config` skips the configuration file.
+- The launcher disables apps, plugins, goals, subagents and web search.
+  Configured MCP servers can still expose tools outside the shell sandbox.
+  Check the account's `config.toml` and `AGENTS.md` against the brief.
+  `--ignore-user-config` skips the user configuration file.
 - Under Claude Code's command sandbox, the nested Codex sandbox may fail. Run
   one short read-only launch first; report a failure rather than weakening
   either sandbox without the user's decision.
@@ -74,12 +78,11 @@ the brief as a bounded sequence of pre-granted checks, such as one targeted
 of times. The worker runs no other build, never a whole-project build, and
 returns any further check for the coordinator to run. Never ask Codex workers
 for `nice`, which their sandbox refuses. The reservation lasts until the
-attempt has finished or its cancellation is confirmed. A wait at a compile gate
-is not a hang and does not count against `--max-minutes`: gates note their
-waits in the file `LEAN_GATE_WAIT_FILE` names
-([build gate](remote-node.md#build-gate)), and the launcher extends the
-deadline by the time waited, by at most the limit itself (`settings.json`
-records `gate_wait_seconds` and `time_limit_extended_by`).
+attempt has finished or its cancellation is confirmed. A worker can be
+waiting for a compile slot. The launcher credits waits recorded in
+`LEAN_GATE_WAIT_FILE` by the [build gate](remote-node.md#build-gate),
+up to the original time limit. See `gate_wait_seconds` and
+`time_limit_extended_by` in `settings.json`.
 
 For a read-only audit by the Sol reviewer (second auditor of a main result, or
 fallback), give the paths to current Lean-produced elaborated types and

@@ -12,7 +12,8 @@ stderr in its own file, and the final message in `result.md`. It records the
 process identity in `process.json`, writes `exit-status` atomically when the
 worker ends, records in `settings.json` the model, effort and usage confirmed
 from the Codex session log (for a resumed session, only the part this attempt
-added), and exits with the worker's own code. Codex's web search is off. On
+added), and exits with the worker's own code. The launcher disables Codex
+web search, apps, plugins, goals and subagents on first launch and resume. On
 Linux, the read-only and workspace-write sandboxes also forbid reading the keys
 and logins in `DENY_READ`, its globs expanded at launch into the files they
 match (the paths passed are recorded as `deny_read` in `settings.json`). With
@@ -21,8 +22,8 @@ and exits with 124; with `--provider openmathos` the limit is 45 minutes unless
 `--max-minutes` says otherwise (0: none), since Kimi can loop on a no-op. Time
 spent waiting at a build gate does not count: the launcher names a file in
 `LEAN_GATE_WAIT_FILE`, where a gate such as `lean-build` notes each wait, and at
-the limit it extends the deadline by the waited time (the union of the waits,
-one still open counting while its process lives), by at most the limit itself.
+the limit it extends the deadline by the observed wait (overlaps count once),
+by at most the limit itself. The flock gate records progress at each poll.
 `settings.json` records `gate_wait_seconds` and `time_limit_extended_by`, and
 the waits are copied to `gate-waits.jsonl`. An editing worker that changed no
 file in its working directory's Git tree and whose final message is under 300
@@ -452,9 +453,10 @@ def build_command(args, attempt):
     cmd = [args.codex, "exec"]
     if args.resume:
         cmd.append("resume")
-    # No web search: the sandbox already keeps the worker's commands off the network.
+    # The shell sandbox does not limit calls to connected tools.
     cmd += ["--model", args.model, "-c", f'model_reasoning_effort="{args.effort}"', "-c", 'web_search="disabled"',
-            "--disable", "multi_agent", "--disable", "multi_agent_v2", "--json",
+            "--disable", "multi_agent", "--disable", "multi_agent_v2",
+            "--disable", "apps", "--disable", "plugins", "--disable", "goals", "--json",
             "--output-last-message", str(attempt / "result.md")]
     if args.provider:
         cmd += ["-c", f'model_provider="{args.provider}"']
@@ -569,26 +571,27 @@ def gate_waited(path, since, now):
     """Seconds spent waiting at a build gate between SINCE and NOW (epoch seconds), from the gate's notes in PATH.
 
     A gate writes {"pid": P, "asked": T0} when a build asks for a slot and {"pid": P, "asked": T0, "admitted": T1}
-    when it gets one. The waits are counted once where they overlap; a wait not yet admitted counts until NOW
-    while its process lives.
+    when it gets one. The flock gate also writes "waiting" timestamps. Use the latest observation for each
+    start, even for overlapping builds with identical sandbox PIDs. Legacy notes require a shared PID namespace.
     """
     try:
         lines = Path(path).read_text(errors="replace").splitlines()
     except OSError:
         return 0.0
-    asked, admitted = set(), {}
+    asked, observed = set(), {}
     for line in lines:
         try:
             note = json.loads(line)
             key = (note.get("pid"), float(note["asked"]))
-            if "admitted" in note:
-                admitted[key] = float(note["admitted"])
+            if "admitted" in note or "waiting" in note:
+                end = float(note.get("admitted", note.get("waiting")))
+                observed[key] = max(observed.get(key, end), end)
             else:
                 asked.add(key)
         except (ValueError, KeyError, TypeError, AttributeError):
             continue  # a partial line, or not a note
-    spans = [(t0, t1) for (_, t0), t1 in admitted.items()]
-    spans += [(t0, now) for pid, t0 in asked - set(admitted) if isinstance(pid, int) and alive(pid)]
+    spans = [(t0, t1) for (_, t0), t1 in observed.items()]
+    spans += [(t0, now) for pid, t0 in asked - observed.keys() if isinstance(pid, int) and alive(pid)]
     total, end = 0.0, since
     for t0, t1 in sorted((max(t0, since), min(t1, now)) for t0, t1 in spans):
         if t1 > end:

@@ -22,7 +22,7 @@ governs these constraints:
 | Path dependencies | Generally allowed only inside the same snapshot; local policy may prohibit them |
 | Repository content | No submodules, Git LFS pointers, or compiled outputs outside `.lake` |
 | License | One recognized root license file, consistent with the metadata |
-| Generated Lean | Counts toward every limit above and builds offline from the repository, with no external generator: a computational certificate must fit them, and replay in NanoDa as well as in Lean's kernel |
+| Generated Lean | Counts toward every limit above and builds offline from the repository without an external generator. Replay certificates in Lean and every kernel required by the pinned pipeline. |
 
 Preserve declaration visibility and exposed bodies required by the module
 system. An allowed draft Challenge is not permission for extra proof holes in
@@ -57,6 +57,29 @@ human authors and maintainers, license, classifications, sources, scope, proof
 status, automation, fidelity, and review. Distinguish bibliographic authors
 from other contributors. Explain original results versus new proofs of known
 results, and identify any substantive development behind a wrapper.
+
+Before a full preflight, run the pinned pipeline's metadata validator on
+each final `formalization.yaml`. The schema alone may omit checks such as a
+length limit on `project.description`. Set `PIPELINE` to a trusted checkout
+of [PalomarSubmission](https://github.com/PalomarRegistry/PalomarSubmission)
+at the exact preflight commit. Check the entry points in
+`scripts/submission_contract.py` at that revision. For revisions exposing
+the two functions below, run this from the entry's folder with PyYAML
+available to the interpreter.
+
+```sh
+python3 -I -B -c 'import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts.submission_contract import load_formalization_metadata, normalized_provenance
+for path in sys.argv[2:]:
+    normalized_provenance(load_formalization_metadata(Path(path)))' \
+  "${PIPELINE:?Set PIPELINE to the pinned checkout}" formalization.yaml
+```
+
+Check the exit status. Resolve validation errors before preflight. If the
+API has changed, follow the validator invoked by that revision's workflow
+and report any check that could not run.
 
 Report actual evidence. Exclude deliberate Challenge holes from implementation
 proof-hole counts; do not turn an unknown count into zero. Explain every

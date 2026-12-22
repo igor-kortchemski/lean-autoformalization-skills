@@ -37,7 +37,8 @@ a key of its own authorized on the node.
   login shell, as the script does.
 - **Same paths.** The same user and project folder under the home directory on
   both machines, so that absolute source paths in briefs hold.
-- **Tools.** Lean through `elan`, `tmux`, GNU parallel, the coordinator's
+- **Tools.** Lean through `elan`, `tmux`, `flock` or GNU parallel's `sem`
+  (see [Build gate](#build-gate)), the coordinator's
   Python version for the launchers and the landing tools, and the skills,
   synchronized or installed. A non-interactive SSH shell may find the system's
   older `python3` first: call the right one by absolute path.
@@ -76,7 +77,7 @@ a key of its own authorized on the node.
     Kimi worker: route Kimi to the coordinator's machine or the VM.
 - **Build gate.** Install [`lean_build.sh`](../scripts/lean_build.sh) as
   `lean-build` on the node's `PATH`, its defaults set to the measured values
-  (below).
+  (below). Update this separate copy when a release changes the script.
 - **Project.** `node_worker.sh init <project>` creates the node's repository
   (every branch, the hooks, the Mathlib cache, a first build) and the local
   remote, whose one push URL, after Git's `insteadOf` rewriting, must be
@@ -92,14 +93,27 @@ On the node, workers compile only through `lean-build <target>`, never
 workers with `--allow-command 'lean-build <target>'`. The header of
 `lean_build.sh` gives the mechanics.
 
+Use `flock` on a shared local filesystem for workers in separate PID
+namespaces, including Linux sandboxes. A lock lasts until the last process
+holding the slot exits. Without `flock`, the script falls back to GNU
+parallel's `sem`, suitable when workers share a PID namespace. Otherwise
+two builds can have the same PID and block each other. Use the same backend,
+slot directory and slot count for all workers on a machine. Let running
+and queued builds finish before switching backends, since each sees only
+its own slots.
+
 For a [landing](campaign-phases.md#landing-a-group) on the same machine,
 `lean-build --pause` makes new builds wait and returns once no admitted build
 runs; `lean-build --resume` lets them go on. A pause older than three hours is
-ignored: a longer landing runs `--pause` again. Waits at the gate do not count
-against a Codex worker's time limit (`claude_worker.py` does not read the
-gate's notes). A project's own gate can write the same notes in the file
-`LEAN_GATE_WAIT_FILE` names: `{"pid": P, "asked": T0}` when a build asks for a
-slot, then `{"pid": P, "asked": T0, "admitted": T1}`, in epoch seconds.
+ignored. Renew it during longer landings.
+
+The Codex and Gemini launchers credit observed waits up to the original
+time budget. The `flock` gate appends `{"pid": P, "asked": T0, "waiting": T}`
+to `LEAN_GATE_WAIT_FILE` on each poll and
+`{"pid": P, "asked": T0, "admitted": T1}` on admission, in epoch seconds.
+An unfinished wait counts through its last recorded poll. Gates that omit
+`waiting`, including the `sem` fallback, need the same PID namespace as the
+launcher to track open waits. The Claude launcher ignores these notes.
 
 Measure before choosing the slots and threads: rebuild one representative
 module a dozen times, one, two, three and four at a time, compare the total

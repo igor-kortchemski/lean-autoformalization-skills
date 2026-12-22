@@ -90,7 +90,7 @@ and Claude Code, as described above.
 | Material | License |
 | --- | --- |
 | Instruction text: the skills' Markdown files, agent definitions, templates and root documents | [CC BY 4.0](LICENSE), adapted from Scott Armstrong's collection, subject to the third-party terms above |
-| Scripts written for this package (Python and shell): the `scripts/` folders of `lean-orchestrator`, `lean-publication`, `lean-statement-audit` and `lean-workflow`, and `validation/` | [Apache-2.0](LICENSES/Apache-2.0.txt), Copyright © 2026 Igor Kortchemski |
+| Code written for this package (Python, shell and Lean) in the `scripts/` folders of `lean-orchestrator`, `lean-publication`, `lean-statement-audit` and `lean-workflow`, and in `validation/` | [Apache-2.0](LICENSES/Apache-2.0.txt), Copyright © 2026 Igor Kortchemski |
 | `skills/lean-library/assets/check_library.py` | [Apache-2.0](LICENSES/Apache-2.0.txt), adapted with modifications from the scripts of one of the author's Lean libraries, described above |
 
 Each script carries an `SPDX-License-Identifier` line.

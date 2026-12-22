@@ -8,7 +8,7 @@ coordinates a campaign: it freezes approved statements, hands proofs to
 parallel workers, and seals each result only after a build, an axiom check and
 an independent audit.
 
-Version 3.1.0, 13 December 2026. See the [changelog](CHANGELOG.md). Adapted
+Version 3.2.0, 22 December 2026. See the [changelog](CHANGELOG.md). Adapted
 from [Scott Armstrong's collection](https://github.com/scottnarmstrong/LeanAutoformalizationSkills),
 via an earlier Codex-orchestrator edition. See
 [attribution and licensing](ATTRIBUTION.md).
@@ -19,10 +19,10 @@ via an earlier Codex-orchestrator edition. See
 | --- | --- |
 | [lean-workflow](skills/lean-workflow/SKILL.md) | Prove or repair a result; search Mathlib; maintain paper coverage; compile and check |
 | [lean-project-architecture](skills/lean-project-architecture/SKILL.md) | Choose encodings, module boundaries, main statements, and a small Comparator interface |
-| [lean-statement-audit](skills/lean-statement-audit/SKILL.md) | Review statement fidelity, paper coverage, proof correspondence, or final evidence |
+| [lean-statement-audit](skills/lean-statement-audit/SKILL.md) | Review statement fidelity, including hidden binder types and vacuous limits, paper coverage, proof correspondence, or final evidence |
 | [lean-elaboration](skills/lean-elaboration/SKILL.md) | Diagnose actual slowness or run a requested benchmark |
 | [lean-orchestrator](skills/lean-orchestrator/SKILL.md) | Coordinate a campaign from Claude Code with Sonnet subagents, optional Claude workers, and Codex or Open Math OS workers |
-| [lean-publication](skills/lean-publication/SKILL.md) | Prepare and verify GitHub publication, Palomar submission, or both |
+| [lean-publication](skills/lean-publication/SKILL.md) | Prepare and verify GitHub publication, Palomar submission, or revisions after Palomar review |
 | [lean-library](skills/lean-library/SKILL.md) | Layer, check, document and audit a reusable library |
 | [lean-book](skills/lean-book/SKILL.md) | Formalize a book by other authors as a library, with honest coverage claims |
 
@@ -52,6 +52,13 @@ which tools and accounts each one needs.
 
 ## Installation
 
+When upgrading a campaign, refresh the agent definitions as well as the
+skills. If you installed `lean-build` separately, let all running and
+queued builds finish before replacing that copy. The [build gate](skills/lean-orchestrator/references/remote-node.md#build-gate)
+now prefers `flock`, required for separate PID namespaces. Check that your
+optional [Codex worker](skills/lean-orchestrator/references/codex-worker.md)
+supports the new feature flags.
+
 Each directory under `skills/` is a skill. Install them where Claude Code reads
 skills (`.claude/skills/` in a project, or `~/.claude/skills/`) and, for Codex
 workers, where Codex reads them (`.agents/skills/` or `~/.agents/skills/`); a
@@ -63,7 +70,7 @@ absolute path to your Lean project. If you already have a copy, check for
 local customizations before replacing any files.
 
 ```sh
-git clone --branch v3.1.0 https://github.com/igor-kortchemski/lean-autoformalization-skills.git lean-skills
+git clone --branch v3.2.0 https://github.com/igor-kortchemski/lean-autoformalization-skills.git lean-skills
 cd lean-skills
 project="/path/to/project"
 mkdir -p "$project/.claude/skills"
@@ -218,10 +225,11 @@ new Challenge holes, toolchain or license changes, publication or submission.
 
 [TESTING.md](TESTING.md) records the release checks. The
 [validation guide](validation/README.md) lists the package check (also run
-in CI) and the regression suites.
+in CI), the regression suites and optional
+[statement audit examples](validation/StatementAudit.lean) for Mathlib.
 
 ## License
 
-The instruction text is under [CC BY 4.0](LICENSE) and the scripts (Python
-and shell) under [Apache-2.0](LICENSES/Apache-2.0.txt); details and
-third-party notices are in [ATTRIBUTION.md](ATTRIBUTION.md).
+The instruction text is under [CC BY 4.0](LICENSE) and the code (Python,
+shell and Lean) under [Apache-2.0](LICENSES/Apache-2.0.txt). See
+[ATTRIBUTION.md](ATTRIBUTION.md) for details and third-party notices.
